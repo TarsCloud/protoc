@@ -1,0 +1,174 @@
+// Complex Tars IDL specification for full 4x4 (C++, Go, Rust, Java) cross-language
+// RPC interoperability testing, exercising 3-level nested structs, all scalar and
+// unsigned types, binary SimpleList payloads, nested maps/vectors, enums, consts,
+// optional defaults, key[...], routekey, void+out, and cross-file #include types.
+
+#include "common.tars"
+
+module InteropTest
+{
+    // Schema version constant for RootEnvelope and handleEnumAndConst verification.
+    const int COMPLEX_SCHEMA_VERSION = 3;
+
+    // Maximum weight constant exercising 64-bit integer constants.
+    const long MAX_BATCH_WEIGHT = 1000000;
+
+    // Canonical service name constant verified by RPC responses.
+    const string COMPLEX_SERVICE_NAME = "ComplexInteropService";
+
+    // Service lifecycle status enum with explicit and auto-increment discriminants.
+    enum StatusCode
+    {
+        STATUS_UNKNOWN = 0,
+        STATUS_ACTIVE = 1,
+        STATUS_PENDING,        // auto-increment -> 2
+        STATUS_DEGRADED = 10,
+        STATUS_FAILED,         // auto-increment -> 11
+        STATUS_ARCHIVED = 99
+    };
+
+    // Level 1 (Leaf): covers every Tars scalar + unsigned integer type, binary
+    // vector<byte> payload, and optional fields with explicit defaults of all kinds.
+    struct LeafDetail
+    {
+        0  require  bool           flag;
+        1  require  byte           bVal;
+        2  require  unsigned byte  ubVal;
+        3  require  short          sVal;
+        4  require  unsigned short usVal;
+        5  require  int            iVal;
+        6  require  unsigned int   uiVal;
+        7  require  long           lVal;
+        8  require  float          fVal;
+        9  require  double         dVal;
+        10 require  string         strVal;
+        11 optional vector<byte>   binaryPayload;
+        12 optional bool           optBool   = true;
+        13 optional int            optNegInt = -42;
+        14 optional float          optFloat  = 2.5;
+        15 optional string         optStr    = "default-leaf";
+        16 optional StatusCode     optStatus = STATUS_PENDING;
+    };
+
+    // Level 2 (Middle): embeds LeafDetail, cross-file CommonMeta, StatusCode enum,
+    // struct vector, string->struct map, and int->vector<string> nested map.
+    struct MiddleRecord
+    {
+        0 require  long                         recordId;
+        1 require  string                       category;
+        2 require  StatusCode                   status;
+        3 require  InteropCommon::CommonMeta    commonMeta;
+        4 require  LeafDetail                   primaryLeaf;
+        5 optional vector<LeafDetail>           extraLeaves;
+        6 optional map<string, LeafDetail>      namedLeaves;
+        7 optional map<int, vector<string>>     groupedLabels;
+    };
+    key[MiddleRecord, recordId, category];
+
+    // Level 3 (Root): embeds MiddleRecord, vector<MiddleRecord>, map<string, MiddleRecord>,
+    // optional cross-file CommonMeta, tags, and defaulted note.
+    struct RootEnvelope
+    {
+        0 require  string                       envelopeId;
+        1 require  int                          schemaVersion;
+        2 require  MiddleRecord                 primaryRecord;
+        3 optional vector<MiddleRecord>         historyRecords;
+        4 optional map<string, MiddleRecord>    recordIndex;
+        5 optional InteropCommon::CommonMeta    envelopeMeta;
+        6 optional vector<string>               tags;
+        7 optional string                       note = "root-default";
+    };
+
+    // Canonical 10-operation RPC interface for 4x4 (16-pair) cross-language interop.
+    interface ComplexService
+    {
+        // 1. All scalar + unsigned types round-trip & deterministic server transform.
+        int echoScalars(
+            LeafDetail req,
+            out LeafDetail rsp
+        );
+
+        // 2. Enum input, enum return value, enum out param, and const verification.
+        StatusCode handleEnumAndConst(
+            StatusCode inputStatus,
+            int step,
+            out StatusCode nextStatus,
+            out int schemaVersion,
+            out string serviceName
+        );
+
+        // 3. Binary vector<byte> + primitive/string/struct vectors in and out.
+        int processBinaryAndVectors(
+            vector<byte> rawBytes,
+            vector<int> numbers,
+            vector<string> texts,
+            vector<LeafDetail> leaves,
+            out vector<byte> reversedBytes,
+            out vector<int> doubledNumbers,
+            out vector<string> taggedTexts,
+            out vector<LeafDetail> outLeaves
+        );
+
+        // 4. Flat map<string,string>, nested map<int,vector<string>>, and map<string,LeafDetail>.
+        int transformNestedMaps(
+            map<string, string> strMap,
+            map<int, vector<string>> groupedMap,
+            map<string, LeafDetail> leafMap,
+            out map<string, string> outStrMap,
+            out map<int, vector<string>> outGroupedMap,
+            out map<string, LeafDetail> outLeafMap
+        );
+
+        // 5. Full 3-level RootEnvelope -> MiddleRecord -> LeafDetail round-trip & mutation.
+        RootEnvelope processDeepStruct(
+            RootEnvelope req,
+            string serverTag,
+            out int totalLeafCount
+        );
+
+        // 6. Non-void return + primitive out + vector out + Level-2 & Level-3 struct outs.
+        string computeWithOutParams(
+            int baseInt,
+            long deltaLong,
+            string label,
+            out long sumOut,
+            out vector<int> sequenceOut,
+            out MiddleRecord middleOut,
+            out RootEnvelope rootOut
+        );
+
+        // 7. Void return type with out parameters only (no tag 0 in response).
+        void voidWithOutOnly(
+            string inputKey,
+            int repeatCount,
+            out string resultText,
+            out vector<byte> checksumBytes
+        );
+
+        // 8. Verify omitted optional defaults vs explicit zero/custom overrides on wire.
+        int checkOptionalDefaults(
+            LeafDetail probe,
+            out bool seenOptBool,
+            out int seenOptNegInt,
+            out float seenOptFloat,
+            out string seenOptStr,
+            out StatusCode seenOptStatus
+        );
+
+        // 9. Route-key parameter + key[...] keyed struct (MiddleRecord) verification.
+        int routeByKey(
+            routekey string routeKey,
+            MiddleRecord record,
+            out string echoedRouteKey,
+            out MiddleRecord echoedRecord
+        );
+
+        // 10. Cross-file #include types (CommonMeta, CommonResult, CommonStatus) batch aggregation.
+        InteropCommon::CommonResult batchAggregateCommon(
+            vector<InteropCommon::CommonMeta> batch,
+            InteropCommon::CommonStatus targetStatus,
+            out InteropCommon::CommonMeta latestMeta,
+            out InteropCommon::CommonStatus overallStatus
+        );
+    };
+};

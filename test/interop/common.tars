@@ -1,0 +1,43 @@
+// Shared types and constants for the 4x4 cross-language Tars RPC interop suite.
+// Included by complex.tars via `#include "common.tars"`.
+
+module InteropCommon
+{
+    // Protocol version constant for shared metadata envelopes.
+    const int COMMON_PROTOCOL_VERSION = 1;
+
+    // Canonical namespace tag verified across all language implementations.
+    const string COMMON_NAMESPACE_TAG = "interop-common-v1";
+
+    // Cross-file status enum demonstrating explicit and auto-increment values.
+    enum CommonStatus
+    {
+        COMMON_OK = 0,
+        COMMON_CREATED,       // auto-increment -> 1
+        COMMON_PARTIAL = 10,
+        COMMON_FAILED,        // auto-increment -> 11
+        COMMON_TIMEOUT = 100
+    };
+
+    // Shared Level-1 metadata structure embedded across modules and RPC batches.
+    struct CommonMeta
+    {
+        0 require  string              traceId;
+        1 require  string              sourceLang;
+        2 require  long                timestampMs;
+        3 optional CommonStatus        status   = COMMON_OK;
+        4 optional int                 priority = 5;
+        5 optional map<string, string> headers;
+    };
+
+    // Aggregated batch result returned by cross-file RPC operations.
+    struct CommonResult
+    {
+        0 require  CommonStatus        status;
+        1 require  int                 processedCount;
+        2 require  long                totalScore;
+        3 require  string              summary;
+        4 optional vector<string>      traceIds;
+        5 optional map<string, int>    langCounts;
+    };
+};

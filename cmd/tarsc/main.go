@@ -19,6 +19,7 @@ import (
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/csharp"
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/golang"
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/java"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/kotlin"
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/node"
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/objc"
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/php"
@@ -26,8 +27,6 @@ import (
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/rust"
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/swift"
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/typescript"
-	// Ready for post-merge integration with @kotlin-gen:
-	// "github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/kotlin"
 )
 
 const (
@@ -51,8 +50,7 @@ func NewCLI() *compiler.CommandLineInterface {
 	cli.RegisterGenerator(node.NewCodeGenerator())
 	cli.RegisterGenerator(php.NewCodeGenerator())
 	cli.RegisterGenerator(objc.NewCodeGenerator())
-	// Ready for post-merge integration with @kotlin-gen:
-	// cli.RegisterGenerator(newKotlinCodeGenerator())
+	cli.RegisterGenerator(kotlin.NewCodeGenerator())
 
 	return cli
 }

@@ -410,7 +410,7 @@ func (p *DescriptorPool) validateDefaultValue(
 			if v.IsUnsigned {
 				if strings.HasPrefix(raw, "-") {
 					collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-						fmt.Sprintf("negative default value %q for unsigned %s (%s)", raw, v.TypeName(), subject))
+						fmt.Sprintf("negative default value %q for %s (%s)", raw, v.TypeName(), subject))
 					return
 				}
 				if _, err := strconv.ParseUint(raw, 0, 64); err != nil {

@@ -1,0 +1,44 @@
+/**
+ * Tencent is pleased to support the open source community by making Tars available.
+ *
+ * Copyright (C) 2016THL A29 Limited, a Tencent company. All rights reserved.
+ *
+ * Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://opensource.org/licenses/BSD-3-Clause
+ */
+
+package kotlin
+
+import (
+	"fmt"
+
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+)
+
+// NewCodeGenerator returns a compiler.CodeGenerator for Kotlin (TarsJava 2.0 JVM interop).
+// Supports options: package_prefix, package, mode (all|client|servant), coroutines (true|false).
+func NewCodeGenerator() compiler.CodeGenerator {
+	return &compiler.FuncGenerator{
+		LangName:        "kotlin",
+		LangAliases:     []string{"kt"},
+		LangDescription: "Kotlin 代码 (data class/Prx/PrxProxy/Coroutines/Servant)",
+		LangFileExt:     ".kt",
+		Features:        compiler.FeatureDescriptorPool,
+		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			if req == nil {
+				return fmt.Errorf("kotlin generator: nil generate request")
+			}
+			gen := NewGenerator("")
+			if err := gen.ApplyOptions(req.Options); err != nil {
+				return err
+			}
+			files, err := gen.GenerateFiles(req.Document, req.BaseName)
+			if err != nil {
+				return err
+			}
+			return compiler.WriteFileMap(ctx, files)
+		},
+	}
+}

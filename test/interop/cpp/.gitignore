@@ -1,0 +1,7 @@
+build/
+gen/
+logs/
+runtime/
+cpp-logs/
+*.log
+*.pid

@@ -1,0 +1,8 @@
+build/
+gen/
+logs/
+data/
+runtime/
+*.log
+*.pid
+*.tarsdat

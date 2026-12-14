@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
 )
 
 // Generator generates PHP code
@@ -29,6 +30,20 @@ type Generator struct {
 // NewGenerator creates a new PHP generator
 func NewGenerator(baseDir string) *Generator {
 	return &Generator{baseDir: baseDir}
+}
+
+// NewCodeGenerator returns a compiler.CodeGenerator for PHP.
+func NewCodeGenerator() compiler.CodeGenerator {
+	return &compiler.FuncGenerator{
+		LangName:        "php",
+		LangDescription: "PHP 代码",
+		LangFileExt:     ".php",
+		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
+				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+			})
+		},
+	}
 }
 
 // Generate generates PHP code for the document

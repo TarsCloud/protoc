@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
 )
 
 // Generator generates Swift code
@@ -35,9 +36,29 @@ func NewGenerator(baseDir string) *Generator {
 	}
 }
 
+// NewCodeGenerator returns a compiler.CodeGenerator for Swift.
+func NewCodeGenerator() compiler.CodeGenerator {
+	return &compiler.FuncGenerator{
+		LangName:        "swift",
+		LangDescription: "Swift 代码 (struct/protocol/async)",
+		LangFileExt:     ".swift",
+		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
+				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+			})
+		},
+	}
+}
+
 // Generate generates Swift code for the document
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
-	// First pass: collect all enums
+	// First pass: collect all enums (including those from #include files)
+	for _, ns := range doc.IncludedNamespaces {
+		for _, e := range ns.Enums {
+			g.enums[e.Name] = true
+			g.enums[ns.Name+"::"+e.Name] = true
+		}
+	}
 	for _, ns := range doc.Namespaces {
 		for _, e := range ns.Enums {
 			g.enums[e.Name] = true

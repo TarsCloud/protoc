@@ -32,6 +32,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
 )
 
 // Generator generates Rust code from Tars IDL ASTs.
@@ -46,6 +47,21 @@ type Generator struct {
 // NewGenerator creates a new Rust generator.
 func NewGenerator(baseDir string) *Generator {
 	return &Generator{baseDir: baseDir}
+}
+
+// NewCodeGenerator returns a compiler.CodeGenerator for Rust (tars-rs).
+func NewCodeGenerator() compiler.CodeGenerator {
+	return &compiler.FuncGenerator{
+		LangName:        "rust",
+		LangDescription: "Rust 代码",
+		LangFileExt:     ".rs",
+		Features:        compiler.FeatureDescriptorPool,
+		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			g := NewGenerator("")
+			code := g.GenerateCode(req.Document)
+			return ctx.WriteFile(req.BaseName+".rs", []byte(code))
+		},
+	}
 }
 
 // Generate generates Rust code for all namespaces in the document into a single
@@ -127,7 +143,7 @@ func (g *Generator) indexDocument(doc *ast.Document) {
 	g.structs = make(map[string]*ast.Struct)
 	g.consts = make(map[string]*ast.Const)
 
-	for _, ns := range doc.Namespaces {
+	indexNs := func(ns *ast.Namespace) {
 		for _, e := range ns.Enums {
 			g.enums[ns.Name+"::"+e.Name] = e
 			if _, exists := g.enums[e.Name]; !exists {
@@ -143,6 +159,13 @@ func (g *Generator) indexDocument(doc *ast.Document) {
 		for _, c := range ns.Consts {
 			g.consts[ns.Name+"::"+c.Name] = c
 		}
+	}
+
+	for _, ns := range doc.IncludedNamespaces {
+		indexNs(ns)
+	}
+	for _, ns := range doc.Namespaces {
+		indexNs(ns)
 	}
 }
 
@@ -1518,6 +1541,12 @@ func (g *Generator) lookupConst(name, currentNs string) (*ast.Const, bool) {
 }
 
 func (g *Generator) isEnumType(ct *ast.CustomType, currentNs string) bool {
+	if ct.ResolvedKind == ast.ResolvedEnum {
+		return true
+	}
+	if ct.ResolvedKind == ast.ResolvedStruct {
+		return false
+	}
 	if ct.Namespace != "" {
 		_, ok := g.enums[ct.Namespace+"::"+ct.TypeName_]
 		return ok

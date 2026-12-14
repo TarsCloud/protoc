@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
 )
 
 // Generator generates Node.js code
@@ -29,6 +30,21 @@ type Generator struct {
 // NewGenerator creates a new Node.js generator
 func NewGenerator(baseDir string) *Generator {
 	return &Generator{baseDir: baseDir}
+}
+
+// NewCodeGenerator returns a compiler.CodeGenerator for Node.js.
+func NewCodeGenerator() compiler.CodeGenerator {
+	return &compiler.FuncGenerator{
+		LangName:        "node",
+		LangAliases:     []string{"nodejs", "js"},
+		LangDescription: "Node.js 代码",
+		LangFileExt:     ".js",
+		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
+				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+			})
+		},
+	}
 }
 
 // Generate generates Node.js code for the document

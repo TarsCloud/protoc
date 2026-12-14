@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
 )
 
 // Generator generates C# code
@@ -29,6 +30,21 @@ type Generator struct {
 // NewGenerator creates a new C# generator
 func NewGenerator(baseDir string) *Generator {
 	return &Generator{baseDir: baseDir}
+}
+
+// NewCodeGenerator returns a compiler.CodeGenerator for C#.
+func NewCodeGenerator() compiler.CodeGenerator {
+	return &compiler.FuncGenerator{
+		LangName:        "csharp",
+		LangAliases:     []string{"cs"},
+		LangDescription: "C# 代码",
+		LangFileExt:     ".cs",
+		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
+				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+			})
+		},
+	}
 }
 
 // Generate generates C# code for the document

@@ -81,3 +81,74 @@ module DemoApp
 		}
 	}
 }
+
+func TestGenerateCppMultiNamespaceAndIncludedEnums(t *testing.T) {
+	tmpDir := t.TempDir()
+	commonTars := `module InteropCommon {
+    enum CommonStatus {
+        COMMON_OK = 0,
+        COMMON_WARN = 1
+    };
+    struct CommonMeta {
+        0 require string traceId;
+    };
+};`
+	complexTars := `#include "common.tars"
+module FirstNs {
+    struct FirstItem {
+        0 require int id;
+        1 optional InteropCommon::CommonStatus status = COMMON_OK;
+        2 optional InteropCommon::CommonMeta meta;
+    };
+};
+module SecondNs {
+    struct SecondItem {
+        0 require string label;
+    };
+};`
+
+	if err := os.WriteFile(filepath.Join(tmpDir, "common.tars"), []byte(commonTars), 0644); err != nil {
+		t.Fatal(err)
+	}
+	complexPath := filepath.Join(tmpDir, "complex.tars")
+	if err := os.WriteFile(complexPath, []byte(complexTars), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := parser.NewParser(complexTars, complexPath, []string{tmpDir})
+	doc, err := p.Parse()
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+
+	outDir := t.TempDir()
+	if err := NewGenerator(outDir).Generate(doc, "complex"); err != nil {
+		t.Fatalf("generate failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(outDir, "complex.h"))
+	if err != nil {
+		t.Fatalf("read complex.h: %v", err)
+	}
+	code := string(raw)
+
+	mustContain := []string{
+		`#include "common.h"`,
+		`namespace FirstNs`,
+		`namespace SecondNs`,
+		`struct FirstItem : public tars::TarsStructBase`,
+		`struct SecondItem : public tars::TarsStructBase`,
+		`status = InteropCommon::COMMON_OK;`,
+		`_os.write((tars::Int32)status, 1);`,
+		`tars::Int32 eTemp1 = (tars::Int32)status;`,
+		`meta.resetDefautlt();`,
+	}
+	for _, want := range mustContain {
+		if !strings.Contains(code, want) {
+			t.Errorf("complex.h missing %q\n--- generated ---\n%s", want, code)
+		}
+	}
+	if strings.Contains(code, "status.resetDefautlt()") {
+		t.Errorf("included enum status must not call .resetDefautlt()")
+	}
+}

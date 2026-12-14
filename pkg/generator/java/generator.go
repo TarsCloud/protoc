@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
 )
 
 const (
@@ -91,6 +92,38 @@ func (g *Generator) SetMode(mode string) error {
 		return fmt.Errorf("unsupported java mode %q (expected: all, servant, client)", mode)
 	}
 	return nil
+}
+
+// NewCodeGenerator returns a compiler.CodeGenerator for Java (TarsJava 2.0).
+// Supports options: package_prefix, package, mode (all|servant|client), servant (true|false).
+func NewCodeGenerator() compiler.CodeGenerator {
+	return &compiler.FuncGenerator{
+		LangName:        "java",
+		LangDescription: "Java 代码 (Prx/PrxProxy/Callback/Servant/Dispatcher)",
+		LangFileExt:     ".java",
+		Features:        compiler.FeatureDescriptorPool,
+		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
+				g := NewGenerator(tmpDir)
+				if prefix := req.Option("package_prefix", ""); prefix != "" {
+					g.SetPackagePrefix(prefix)
+				}
+				if pkg := req.Option("package", ""); pkg != "" {
+					g.SetPackageName(pkg)
+				}
+				mode := req.Option("mode", "")
+				if mode == "" && req.BoolOption("servant", false) {
+					mode = ModeServant
+				}
+				if mode != "" {
+					if err := g.SetMode(mode); err != nil {
+						return err
+					}
+				}
+				return g.Generate(req.Document, req.BaseName)
+			})
+		},
+	}
 }
 
 // Generate generates Java code for the document.

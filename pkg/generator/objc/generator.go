@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
 )
 
 // Generator generates Objective-C code
@@ -29,6 +30,21 @@ type Generator struct {
 // NewGenerator creates a new Objective-C generator
 func NewGenerator(baseDir string) *Generator {
 	return &Generator{baseDir: baseDir}
+}
+
+// NewCodeGenerator returns a compiler.CodeGenerator for Objective-C.
+func NewCodeGenerator() compiler.CodeGenerator {
+	return &compiler.FuncGenerator{
+		LangName:        "objc",
+		LangAliases:     []string{"oc"},
+		LangDescription: "Objective-C 代码",
+		LangFileExt:     ".h/.m",
+		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
+				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+			})
+		},
+	}
 }
 
 // Generate generates Objective-C code for the document

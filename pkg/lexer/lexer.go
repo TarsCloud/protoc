@@ -60,20 +60,20 @@ const (
 	TOKEN_STRING_LITERAL
 
 	// Operators and punctuation
-	TOKEN_LBRACE      // {
-	TOKEN_RBRACE      // }
-	TOKEN_LPAREN      // (
-	TOKEN_RPAREN      // )
-	TOKEN_LBRACKET    // [
-	TOKEN_RBRACKET    // ]
-	TOKEN_LANGLE      // <
-	TOKEN_RANGLE      // >
-	TOKEN_SEMICOLON   // ;
-	TOKEN_COMMA       // ,
-	TOKEN_COLON       // :
-	TOKEN_EQUALS      // =
-	TOKEN_SCOPE       // ::
-	TOKEN_ASTERISK    // *
+	TOKEN_LBRACE    // {
+	TOKEN_RBRACE    // }
+	TOKEN_LPAREN    // (
+	TOKEN_RPAREN    // )
+	TOKEN_LBRACKET  // [
+	TOKEN_RBRACKET  // ]
+	TOKEN_LANGLE    // <
+	TOKEN_RANGLE    // >
+	TOKEN_SEMICOLON // ;
+	TOKEN_COMMA     // ,
+	TOKEN_COLON     // :
+	TOKEN_EQUALS    // =
+	TOKEN_SCOPE     // ::
+	TOKEN_ASTERISK  // *
 )
 
 var tokenNames = map[TokenType]string{
@@ -153,12 +153,27 @@ var keywords = map[string]TokenType{
 	"unsigned":  TOKEN_UNSIGNED,
 }
 
-// Token represents a lexical token
+// Comment represents a lexical comment captured from Tars IDL source.
+type Comment struct {
+	Text      string
+	Raw       string
+	StartLine int
+	StartCol  int
+	EndLine   int
+	EndCol    int
+	IsBlock   bool
+}
+
+// Token represents a lexical token with source span and attached doc comments.
 type Token struct {
-	Type    TokenType
-	Value   string
-	Line    int
-	Column  int
+	Type             TokenType
+	Value            string
+	Line             int
+	Column           int
+	EndLine          int
+	EndColumn        int
+	LeadingComments  string
+	TrailingComments string
 }
 
 func (t Token) String() string {
@@ -171,29 +186,62 @@ func (t Token) String() string {
 	return fmt.Sprintf("UNKNOWN(%d) at %d:%d", t.Type, t.Line, t.Column)
 }
 
-// Lexer performs lexical analysis on Tars IDL source
+// Lexer performs lexical analysis on Tars IDL source.
 type Lexer struct {
-	input   string
-	pos     int
-	line    int
-	column  int
-	tokens  []Token
+	input        string
+	pos          int
+	line         int
+	column       int
+	lastLine     int
+	lastCol      int
+	tokens       []Token
+	comments     []Comment
+	fileComments string
 }
 
-// NewLexer creates a new Lexer for the given input
+// NewLexer creates a new Lexer for the given input.
 func NewLexer(input string) *Lexer {
 	return &Lexer{
-		input:  input,
-		pos:    0,
-		line:   1,
-		column: 1,
+		input:    input,
+		pos:      0,
+		line:     1,
+		column:   1,
+		lastLine: 1,
+		lastCol:  1,
 	}
 }
 
-// Tokenize returns all tokens from the input
+// Comments returns all comments captured during Tokenize.
+func (l *Lexer) Comments() []Comment {
+	out := make([]Comment, len(l.comments))
+	copy(out, l.comments)
+	return out
+}
+
+// FileLeadingComments returns detached leading comments at the very top of the file.
+func (l *Lexer) FileLeadingComments() string {
+	return l.fileComments
+}
+
+// Tokenize returns all tokens from the input with source spans and leading/trailing comments attached.
 func (l *Lexer) Tokenize() ([]Token, error) {
+	l.tokens = nil
+	l.comments = nil
+	l.fileComments = ""
+
 	for {
-		token := l.nextToken()
+		pendingComments, errTok := l.skipWhitespaceAndComments()
+		if errTok != nil {
+			l.tokens = append(l.tokens, *errTok)
+			return nil, fmt.Errorf("lexer error at line %d, column %d: %s", errTok.Line, errTok.Column, errTok.Value)
+		}
+
+		// Split pendingComments into trailing comments for the previous token
+		// and leading comments for the upcoming token.
+		leading := l.assignComments(pendingComments)
+
+		token := l.nextTokenCore()
+		token.LeadingComments = leading
 		l.tokens = append(l.tokens, token)
 		if token.Type == TOKEN_EOF {
 			break
@@ -205,23 +253,104 @@ func (l *Lexer) Tokenize() ([]Token, error) {
 	return l.tokens, nil
 }
 
-func (l *Lexer) nextToken() Token {
-	l.skipWhitespaceAndComments()
+// assignComments attaches same-line trailing comments to the preceding token and
+// returns contiguous leading comments for the upcoming token.
+func (l *Lexer) assignComments(pending []Comment) string {
+	if len(pending) == 0 {
+		return ""
+	}
 
+	idx := 0
+	// If there is a previous token and the first comment starts on the same line
+	// where the previous token ended, attach it (and any same-line comments) as trailing.
+	if len(l.tokens) > 0 {
+		prev := &l.tokens[len(l.tokens)-1]
+		var trailingParts []string
+		for idx < len(pending) && pending[idx].StartLine == prev.EndLine {
+			if pending[idx].Text != "" {
+				trailingParts = append(trailingParts, pending[idx].Text)
+			}
+			idx++
+		}
+		if len(trailingParts) > 0 {
+			joined := strings.Join(trailingParts, "\n")
+			if prev.TrailingComments == "" {
+				prev.TrailingComments = joined
+			} else {
+				prev.TrailingComments += "\n" + joined
+			}
+		}
+	}
+
+	rem := pending[idx:]
+	if len(rem) == 0 {
+		return ""
+	}
+
+	// Group remaining comments into contiguous blocks (separated by blank lines).
+	// If the very first block at the top of the file is followed by a blank line
+	// before any token, record it as file leading comments.
+	var blocks [][]Comment
+	cur := []Comment{rem[0]}
+	for i := 1; i < len(rem); i++ {
+		if rem[i].StartLine > rem[i-1].EndLine+1 {
+			blocks = append(blocks, cur)
+			cur = []Comment{rem[i]}
+		} else {
+			cur = append(cur, rem[i])
+		}
+	}
+	blocks = append(blocks, cur)
+
+	// Check whether the last comment block is separated from the next token by a blank line.
+	lastBlock := blocks[len(blocks)-1]
+	lastEndLine := lastBlock[len(lastBlock)-1].EndLine
+	nextLine := l.line
+
+	if len(l.tokens) == 0 && len(blocks) > 0 {
+		if len(blocks) > 1 || nextLine > lastEndLine+1 {
+			l.fileComments = joinCommentBlock(blocks[0])
+		}
+	}
+
+	// Only attach the final block as LeadingComments if there is no blank line
+	// between it and the upcoming token.
+	if nextLine <= lastEndLine+1 {
+		return joinCommentBlock(lastBlock)
+	}
+	return ""
+}
+
+func joinCommentBlock(block []Comment) string {
+	var parts []string
+	for _, c := range block {
+		if c.Text != "" {
+			parts = append(parts, c.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func (l *Lexer) nextTokenCore() Token {
 	if l.pos >= len(l.input) {
-		return Token{Type: TOKEN_EOF, Line: l.line, Column: l.column}
+		return Token{
+			Type:      TOKEN_EOF,
+			Line:      l.line,
+			Column:    l.column,
+			EndLine:   l.line,
+			EndColumn: l.column,
+		}
 	}
 
 	startLine := l.line
 	startColumn := l.column
-
 	ch := l.input[l.pos]
 
 	// Check for #include
 	if ch == '#' {
 		if l.matchKeyword("#include") {
 			l.advance(8)
-			return Token{Type: TOKEN_INCLUDE, Value: "#include", Line: startLine, Column: startColumn}
+			return l.makeToken(TOKEN_INCLUDE, "#include", startLine, startColumn)
 		}
 	}
 
@@ -229,47 +358,47 @@ func (l *Lexer) nextToken() Token {
 	switch ch {
 	case '{':
 		l.advance(1)
-		return Token{Type: TOKEN_LBRACE, Value: "{", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_LBRACE, "{", startLine, startColumn)
 	case '}':
 		l.advance(1)
-		return Token{Type: TOKEN_RBRACE, Value: "}", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_RBRACE, "}", startLine, startColumn)
 	case '(':
 		l.advance(1)
-		return Token{Type: TOKEN_LPAREN, Value: "(", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_LPAREN, "(", startLine, startColumn)
 	case ')':
 		l.advance(1)
-		return Token{Type: TOKEN_RPAREN, Value: ")", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_RPAREN, ")", startLine, startColumn)
 	case '[':
 		l.advance(1)
-		return Token{Type: TOKEN_LBRACKET, Value: "[", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_LBRACKET, "[", startLine, startColumn)
 	case ']':
 		l.advance(1)
-		return Token{Type: TOKEN_RBRACKET, Value: "]", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_RBRACKET, "]", startLine, startColumn)
 	case '<':
 		l.advance(1)
-		return Token{Type: TOKEN_LANGLE, Value: "<", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_LANGLE, "<", startLine, startColumn)
 	case '>':
 		l.advance(1)
-		return Token{Type: TOKEN_RANGLE, Value: ">", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_RANGLE, ">", startLine, startColumn)
 	case ';':
 		l.advance(1)
-		return Token{Type: TOKEN_SEMICOLON, Value: ";", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_SEMICOLON, ";", startLine, startColumn)
 	case ',':
 		l.advance(1)
-		return Token{Type: TOKEN_COMMA, Value: ",", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_COMMA, ",", startLine, startColumn)
 	case '=':
 		l.advance(1)
-		return Token{Type: TOKEN_EQUALS, Value: "=", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_EQUALS, "=", startLine, startColumn)
 	case '*':
 		l.advance(1)
-		return Token{Type: TOKEN_ASTERISK, Value: "*", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_ASTERISK, "*", startLine, startColumn)
 	case ':':
 		if l.pos+1 < len(l.input) && l.input[l.pos+1] == ':' {
 			l.advance(2)
-			return Token{Type: TOKEN_SCOPE, Value: "::", Line: startLine, Column: startColumn}
+			return l.makeToken(TOKEN_SCOPE, "::", startLine, startColumn)
 		}
 		l.advance(1)
-		return Token{Type: TOKEN_COLON, Value: ":", Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_COLON, ":", startLine, startColumn)
 	case '"':
 		return l.readString()
 	}
@@ -285,11 +414,24 @@ func (l *Lexer) nextToken() Token {
 	}
 
 	l.advance(1)
-	return Token{Type: TOKEN_ERROR, Value: fmt.Sprintf("unexpected character: %c", ch), Line: startLine, Column: startColumn}
+	return l.makeToken(TOKEN_ERROR, fmt.Sprintf("unexpected character: %c", ch), startLine, startColumn)
+}
+
+func (l *Lexer) makeToken(typ TokenType, val string, startLine, startCol int) Token {
+	return Token{
+		Type:      typ,
+		Value:     val,
+		Line:      startLine,
+		Column:    startCol,
+		EndLine:   l.lastLine,
+		EndColumn: l.lastCol,
+	}
 }
 
 func (l *Lexer) advance(n int) {
 	for i := 0; i < n && l.pos < len(l.input); i++ {
+		l.lastLine = l.line
+		l.lastCol = l.column
 		if l.input[l.pos] == '\n' {
 			l.line++
 			l.column = 1
@@ -300,7 +442,8 @@ func (l *Lexer) advance(n int) {
 	}
 }
 
-func (l *Lexer) skipWhitespaceAndComments() {
+func (l *Lexer) skipWhitespaceAndComments() ([]Comment, *Token) {
+	var collected []Comment
 	for l.pos < len(l.input) {
 		ch := l.input[l.pos]
 
@@ -310,30 +453,110 @@ func (l *Lexer) skipWhitespaceAndComments() {
 			continue
 		}
 
-		// Skip single-line comments
+		// Capture single-line comments
 		if ch == '/' && l.pos+1 < len(l.input) && l.input[l.pos+1] == '/' {
+			startLine := l.line
+			startCol := l.column
+			startPos := l.pos
 			l.advance(2)
 			for l.pos < len(l.input) && l.input[l.pos] != '\n' {
 				l.advance(1)
 			}
+			raw := strings.TrimRight(l.input[startPos:l.pos], "\r")
+			c := Comment{
+				Text:      cleanLineComment(raw),
+				Raw:       raw,
+				StartLine: startLine,
+				StartCol:  startCol,
+				EndLine:   l.lastLine,
+				EndCol:    l.lastCol,
+				IsBlock:   false,
+			}
+			l.comments = append(l.comments, c)
+			collected = append(collected, c)
 			continue
 		}
 
-		// Skip multi-line comments
+		// Capture multi-line comments
 		if ch == '/' && l.pos+1 < len(l.input) && l.input[l.pos+1] == '*' {
+			startLine := l.line
+			startCol := l.column
+			startPos := l.pos
 			l.advance(2)
+			closed := false
 			for l.pos+1 < len(l.input) {
 				if l.input[l.pos] == '*' && l.input[l.pos+1] == '/' {
 					l.advance(2)
+					closed = true
 					break
 				}
 				l.advance(1)
 			}
+			if !closed {
+				// Advance to end so we don't loop
+				for l.pos < len(l.input) {
+					l.advance(1)
+				}
+				tok := Token{
+					Type:      TOKEN_ERROR,
+					Value:     "unterminated block comment",
+					Line:      startLine,
+					Column:    startCol,
+					EndLine:   l.lastLine,
+					EndColumn: l.lastCol,
+				}
+				return collected, &tok
+			}
+			raw := l.input[startPos:l.pos]
+			c := Comment{
+				Text:      cleanBlockComment(raw),
+				Raw:       raw,
+				StartLine: startLine,
+				StartCol:  startCol,
+				EndLine:   l.lastLine,
+				EndCol:    l.lastCol,
+				IsBlock:   true,
+			}
+			l.comments = append(l.comments, c)
+			collected = append(collected, c)
 			continue
 		}
 
 		break
 	}
+	return collected, nil
+}
+
+func cleanLineComment(raw string) string {
+	s := strings.TrimPrefix(raw, "///")
+	if len(s) == len(raw) {
+		s = strings.TrimPrefix(raw, "//")
+	}
+	return strings.TrimSpace(s)
+}
+
+func cleanBlockComment(raw string) string {
+	s := strings.TrimPrefix(raw, "/**")
+	if len(s) == len(raw) {
+		s = strings.TrimPrefix(raw, "/*")
+	}
+	s = strings.TrimSuffix(s, "*/")
+	lines := strings.Split(s, "\n")
+	var cleaned []string
+	for _, line := range lines {
+		line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+		line = strings.TrimPrefix(line, "*")
+		line = strings.TrimSpace(line)
+		cleaned = append(cleaned, line)
+	}
+	// Trim leading and trailing empty lines
+	for len(cleaned) > 0 && cleaned[0] == "" {
+		cleaned = cleaned[1:]
+	}
+	for len(cleaned) > 0 && cleaned[len(cleaned)-1] == "" {
+		cleaned = cleaned[:len(cleaned)-1]
+	}
+	return strings.Join(cleaned, "\n")
 }
 
 func (l *Lexer) matchKeyword(keyword string) bool {
@@ -353,7 +576,7 @@ func (l *Lexer) readString() Token {
 		ch := l.input[l.pos]
 		if ch == '"' {
 			l.advance(1)
-			return Token{Type: TOKEN_STRING_LITERAL, Value: sb.String(), Line: startLine, Column: startColumn}
+			return l.makeToken(TOKEN_STRING_LITERAL, sb.String(), startLine, startColumn)
 		}
 		if ch == '\\' && l.pos+1 < len(l.input) {
 			l.advance(1)
@@ -376,12 +599,12 @@ func (l *Lexer) readString() Token {
 			continue
 		}
 		if ch == '\n' {
-			return Token{Type: TOKEN_ERROR, Value: "unterminated string literal", Line: startLine, Column: startColumn}
+			return l.makeToken(TOKEN_ERROR, "unterminated string literal", startLine, startColumn)
 		}
 		sb.WriteByte(ch)
 		l.advance(1)
 	}
-	return Token{Type: TOKEN_ERROR, Value: "unterminated string literal", Line: startLine, Column: startColumn}
+	return l.makeToken(TOKEN_ERROR, "unterminated string literal", startLine, startColumn)
 }
 
 func (l *Lexer) readNumber() Token {
@@ -400,7 +623,7 @@ func (l *Lexer) readNumber() Token {
 		for l.pos < len(l.input) && isHexDigit(l.input[l.pos]) {
 			l.advance(1)
 		}
-		return Token{Type: TOKEN_INTEGER, Value: l.input[startPos:l.pos], Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_INTEGER, l.input[startPos:l.pos], startLine, startColumn)
 	}
 
 	// Read integer part
@@ -442,9 +665,9 @@ func (l *Lexer) readNumber() Token {
 		}
 	}
 	if isFloat {
-		return Token{Type: TOKEN_FLOAT_LITERAL, Value: value, Line: startLine, Column: startColumn}
+		return l.makeToken(TOKEN_FLOAT_LITERAL, value, startLine, startColumn)
 	}
-	return Token{Type: TOKEN_INTEGER, Value: value, Line: startLine, Column: startColumn}
+	return l.makeToken(TOKEN_INTEGER, value, startLine, startColumn)
 }
 
 func (l *Lexer) readIdentifier() Token {
@@ -463,9 +686,9 @@ func (l *Lexer) readIdentifier() Token {
 
 	value := l.input[startPos:l.pos]
 	if tokenType, ok := keywords[value]; ok {
-		return Token{Type: tokenType, Value: value, Line: startLine, Column: startColumn}
+		return l.makeToken(tokenType, value, startLine, startColumn)
 	}
-	return Token{Type: TOKEN_IDENTIFIER, Value: value, Line: startLine, Column: startColumn}
+	return l.makeToken(TOKEN_IDENTIFIER, value, startLine, startColumn)
 }
 
 func isHexDigit(ch byte) bool {

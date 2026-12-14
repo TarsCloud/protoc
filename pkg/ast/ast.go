@@ -12,21 +12,61 @@
 // Package ast defines the Abstract Syntax Tree for Tars IDL
 package ast
 
+// SourceSpan records the source file and 1-based line/column range of an AST node.
+type SourceSpan struct {
+	File      string `json:"file,omitempty"`
+	StartLine int    `json:"start_line,omitempty"`
+	StartCol  int    `json:"start_col,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+	EndCol    int    `json:"end_col,omitempty"`
+}
+
+// IsValid reports whether the span holds a populated source position.
+func (s SourceSpan) IsValid() bool {
+	return s.StartLine > 0
+}
+
+// IncludeDecl records an #include directive along with its source span and resolved path.
+type IncludeDecl struct {
+	Path             string     `json:"path"`
+	ResolvedPath     string     `json:"resolved_path,omitempty"`
+	Span             SourceSpan `json:"span,omitempty"`
+	LeadingComments  string     `json:"leading_comments,omitempty"`
+	TrailingComments string     `json:"trailing_comments,omitempty"`
+}
+
+// KeyDecl records a key[StructName, field1, field2]; declaration in a namespace.
+type KeyDecl struct {
+	StructName       string     `json:"struct_name"`
+	Fields           []string   `json:"fields"`
+	Span             SourceSpan `json:"span,omitempty"`
+	LeadingComments  string     `json:"leading_comments,omitempty"`
+	TrailingComments string     `json:"trailing_comments,omitempty"`
+}
+
 // Document represents a complete Tars IDL file
 type Document struct {
 	FileName           string
 	Includes           []string
+	IncludeDecls       []*IncludeDecl
+	IncludedFiles      []string
 	Namespaces         []*Namespace
 	IncludedNamespaces []*Namespace
+	Span               SourceSpan
+	LeadingComments    string
 }
 
 // Namespace represents a namespace in Tars IDL
 type Namespace struct {
-	Name       string
-	Structs    []*Struct
-	Enums      []*Enum
-	Consts     []*Const
-	Interfaces []*Interface
+	Name             string
+	Structs          []*Struct
+	Enums            []*Enum
+	Consts           []*Const
+	Interfaces       []*Interface
+	KeyDecls         []*KeyDecl
+	Span             SourceSpan
+	LeadingComments  string
+	TrailingComments string
 }
 
 // BuiltinKind represents the kind of builtin type
@@ -101,11 +141,36 @@ func (m *MapType) IsSimple() bool {
 	return false
 }
 
+// ResolvedKind identifies the resolved concrete target of a CustomType.
+type ResolvedKind int
+
+const (
+	ResolvedUnknown ResolvedKind = iota
+	ResolvedStruct
+	ResolvedEnum
+)
+
+func (k ResolvedKind) String() string {
+	switch k {
+	case ResolvedStruct:
+		return "struct"
+	case ResolvedEnum:
+		return "enum"
+	default:
+		return "unknown"
+	}
+}
+
 // CustomType represents a user-defined type (struct or enum)
 type CustomType struct {
-	Name      string // Full name including namespace (e.g., "Namespace::TypeName")
-	Namespace string // Namespace part
-	TypeName_ string // Just the type name
+	Name           string       // Full name including namespace (e.g., "Namespace::TypeName")
+	Namespace      string       // Namespace part
+	TypeName_      string       // Just the type name
+	Span           SourceSpan   `json:"span,omitempty"`
+	ResolvedKind   ResolvedKind `json:"resolved_kind,omitempty"`
+	ResolvedSID    string       `json:"resolved_sid,omitempty"`
+	ResolvedStruct *Struct      `json:"-"`
+	ResolvedEnum   *Enum        `json:"-"`
 }
 
 func (c *CustomType) TypeName() string {
@@ -113,65 +178,89 @@ func (c *CustomType) TypeName() string {
 }
 
 func (c *CustomType) IsSimple() bool {
-	return false // Enums are simple but we'll handle that at code generation
+	return c.ResolvedKind == ResolvedEnum
 }
 
 // Field represents a field in a struct
 type Field struct {
-	Tag         int
-	IsRequired  bool
-	Type        Type
-	Name        string
-	HasDefault  bool
-	DefaultValue string
+	Tag              int
+	IsRequired       bool
+	Type             Type
+	Name             string
+	HasDefault       bool
+	DefaultValue     string
+	Span             SourceSpan
+	LeadingComments  string
+	TrailingComments string
 }
 
 // Struct represents a struct definition
 type Struct struct {
-	Name    string
-	Fields  []*Field
-	Keys    []string // For hash key definition
-	SID     string   // Full scoped ID including namespace
+	Name             string
+	Fields           []*Field
+	Keys             []string // For hash key definition
+	SID              string   // Full scoped ID including namespace
+	Span             SourceSpan
+	LeadingComments  string
+	TrailingComments string
 }
 
 // EnumMember represents a member of an enum
 type EnumMember struct {
-	Name       string
-	HasValue   bool
-	Value      int64
+	Name             string
+	HasValue         bool
+	Value            int64
+	Span             SourceSpan
+	LeadingComments  string
+	TrailingComments string
 }
 
 // Enum represents an enum definition
 type Enum struct {
-	Name    string
-	Members []*EnumMember
-	SID     string // Full scoped ID including namespace
+	Name             string
+	Members          []*EnumMember
+	SID              string // Full scoped ID including namespace
+	Span             SourceSpan
+	LeadingComments  string
+	TrailingComments string
 }
 
 // Const represents a constant definition
 type Const struct {
-	Type  Type
-	Name  string
-	Value string
+	Type             Type
+	Name             string
+	Value            string
+	Span             SourceSpan
+	LeadingComments  string
+	TrailingComments string
 }
 
 // ParamDecl represents a parameter in a function
 type ParamDecl struct {
-	Type       Type
-	Name       string
-	IsOut      bool
-	IsRouteKey bool
+	Type             Type
+	Name             string
+	IsOut            bool
+	IsRouteKey       bool
+	Span             SourceSpan
+	LeadingComments  string
+	TrailingComments string
 }
 
 // Operation represents a function/method in an interface
 type Operation struct {
-	Name       string
-	ReturnType Type
-	Params     []*ParamDecl
+	Name             string
+	ReturnType       Type
+	Params           []*ParamDecl
+	Span             SourceSpan
+	LeadingComments  string
+	TrailingComments string
 }
 
 // Interface represents an interface definition
 type Interface struct {
-	Name       string
-	Operations []*Operation
+	Name             string
+	Operations       []*Operation
+	Span             SourceSpan
+	LeadingComments  string
+	TrailingComments string
 }

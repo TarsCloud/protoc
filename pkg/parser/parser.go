@@ -15,6 +15,7 @@ package parser
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,60 +24,232 @@ import (
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/lexer"
 )
 
-// Parser parses Tars IDL files
+// Parser parses Tars IDL files into an AST, resolving #include directives with cycle detection,
+// SourceTree abstraction, SourceSpan/comment preservation, and multi-error collection.
 type Parser struct {
-	tokens       []lexer.Token
-	pos          int
-	fileName     string
-	includePaths []string
-	document     *ast.Document
-	currentNs    *ast.Namespace
-	// Type registry for resolving custom types
+	input          string
+	tokens         []lexer.Token
+	pos            int
+	fileName       string
+	includePaths   []string
+	sourceTree     SourceTree
+	strictIncludes bool
+	strictExplicit bool
+	collector      ErrorCollector
+	ownCollector   *ListErrorCollector
+
+	document  *ast.Document
+	currentNs *ast.Namespace
+
+	// Type registry for resolving custom types & key[] declarations during parse.
 	structs map[string]*ast.Struct
 	enums   map[string]*ast.Enum
+
+	// Shared include graph state across parent & child parsers.
+	activeStack      []string
+	visited          map[string]*ast.Document
+	includedFileSet  map[string]bool
+	includedNsAdded  map[*ast.Namespace]bool
+	skipIncludeLoads bool
 }
 
-// NewParser creates a new Parser
+// NewParser creates a new Parser.
+// Unlike earlier versions, Parse() uses `input` directly when non-empty instead of
+// redundantly re-reading `fileName` from disk.
 func NewParser(input string, fileName string, includePaths []string) *Parser {
+	own := NewListErrorCollector()
 	return &Parser{
+		input:        input,
 		fileName:     fileName,
 		includePaths: includePaths,
+		collector:    own,
+		ownCollector: own,
 		structs:      make(map[string]*ast.Struct),
 		enums:        make(map[string]*ast.Enum),
 	}
 }
 
-// Parse parses the input and returns the AST
-func (p *Parser) Parse() (*ast.Document, error) {
-	// Read file content
-	content, err := os.ReadFile(p.fileName)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file %s: %w", p.fileName, err)
+// NewParserWithSourceTree creates a Parser backed by a SourceTree (e.g. DiskSourceTree or MemorySourceTree).
+func NewParserWithSourceTree(tree SourceTree, fileName string) *Parser {
+	own := NewListErrorCollector()
+	return &Parser{
+		fileName:       fileName,
+		sourceTree:     tree,
+		strictIncludes: true,
+		strictExplicit: true,
+		collector:      own,
+		ownCollector:   own,
+		structs:        make(map[string]*ast.Struct),
+		enums:          make(map[string]*ast.Enum),
 	}
-
-	return p.ParseString(string(content))
 }
 
-// ParseString parses a string input
+// SetSourceTree attaches a SourceTree for loading root and #include files.
+func (p *Parser) SetSourceTree(tree SourceTree) {
+	p.sourceTree = tree
+	if tree != nil && !p.strictExplicit {
+		p.strictIncludes = true
+	}
+}
+
+// SetErrorCollector configures a custom ErrorCollector for errors and warnings.
+func (p *Parser) SetErrorCollector(c ErrorCollector) {
+	if c == nil {
+		p.collector = p.ownCollector
+		return
+	}
+	p.collector = c
+}
+
+// SetStrictIncludes controls whether missing #include files are reported as errors (true)
+// or warnings (false). By default Parse() treats missing includes as errors, while ParseString()
+// treats them as errors whenever includePaths or a SourceTree is configured.
+func (p *Parser) SetStrictIncludes(strict bool) {
+	p.strictIncludes = strict
+	p.strictExplicit = true
+}
+
+// SetSkipIncludeLoads disables recursive parsing of #include files during Parse/ParseString
+// (useful when an external Importer/DescriptorPool loads each file independently in topological order).
+func (p *Parser) SetSkipIncludeLoads(skip bool) {
+	p.skipIncludeLoads = skip
+}
+
+// Diagnostics returns all errors and warnings collected by the parser's default collector.
+func (p *Parser) Diagnostics() []Diagnostic {
+	if p.ownCollector == nil {
+		return nil
+	}
+	out := make([]Diagnostic, len(p.ownCollector.Diagnostics))
+	copy(out, p.ownCollector.Diagnostics)
+	return out
+}
+
+// Errors returns only error diagnostics collected by the parser's default collector.
+func (p *Parser) Errors() []Diagnostic {
+	if p.ownCollector == nil {
+		return nil
+	}
+	return p.ownCollector.Errors()
+}
+
+// Warnings returns only warning diagnostics collected by the parser's default collector.
+func (p *Parser) Warnings() []Diagnostic {
+	if p.ownCollector == nil {
+		return nil
+	}
+	return p.ownCollector.Warnings()
+}
+
+// Parse parses the parser's input (or reads from SourceTree/disk if input is empty)
+// and returns the AST. Missing #include files are reported as errors unless explicitly disabled.
+func (p *Parser) Parse() (*ast.Document, error) {
+	if !p.strictExplicit {
+		p.strictIncludes = true
+	}
+
+	if p.input != "" {
+		return p.parseInternal(p.input)
+	}
+
+	if p.sourceTree != nil {
+		content, resolved, err := p.sourceTree.Open(p.fileName)
+		if err != nil {
+			p.addErrorAt(p.fileName, 0, 0, fmt.Sprintf("failed to read file %s: %v", p.fileName, err))
+			return nil, fmt.Errorf("failed to read file %s: %w", p.fileName, err)
+		}
+		if resolved != "" && p.fileName == "" {
+			p.fileName = resolved
+		}
+		return p.parseInternal(string(content))
+	}
+
+	if p.fileName == "" {
+		return p.parseInternal("")
+	}
+
+	content, err := os.ReadFile(p.fileName)
+	if err != nil {
+		p.addErrorAt(p.fileName, 0, 0, fmt.Sprintf("failed to read file %s: %v", p.fileName, err))
+		return nil, fmt.Errorf("failed to read file %s: %w", p.fileName, err)
+	}
+	return p.parseInternal(string(content))
+}
+
+// ParseString parses a string input directly.
 func (p *Parser) ParseString(input string) (*ast.Document, error) {
+	if !p.strictExplicit {
+		// Treat missing includes as errors whenever include paths or a SourceTree were supplied.
+		// When nil/empty with no SourceTree, warn instead so isolated in-memory snippet tests
+		// referencing synthetic #include paths remain backward-compatible.
+		p.strictIncludes = p.sourceTree != nil || p.includePaths != nil
+	}
+	return p.parseInternal(input)
+}
+
+func (p *Parser) parseInternal(input string) (*ast.Document, error) {
+	if p.visited == nil {
+		p.visited = make(map[string]*ast.Document)
+	}
+	if p.includedFileSet == nil {
+		p.includedFileSet = make(map[string]bool)
+	}
+	if p.includedNsAdded == nil {
+		p.includedNsAdded = make(map[*ast.Namespace]bool)
+	}
+
+	canonicalSelf := p.canonicalKey(p.fileName)
+	if len(p.activeStack) == 0 && canonicalSelf != "" {
+		p.activeStack = append(p.activeStack, canonicalSelf)
+		defer func() {
+			if len(p.activeStack) > 0 {
+				p.activeStack = p.activeStack[:len(p.activeStack)-1]
+			}
+		}()
+	}
+
+	// Track whether this call created errors so nested parses can distinguish failures.
+	beforeErrCount := p.errorCount()
+
 	l := lexer.NewLexer(input)
 	tokens, err := l.Tokenize()
 	if err != nil {
+		p.addErrorAt(p.fileName, 0, 0, err.Error())
 		return nil, err
 	}
 	p.tokens = tokens
 	p.pos = 0
 
 	p.document = &ast.Document{
-		FileName: p.fileName,
+		FileName:        p.fileName,
+		LeadingComments: l.FileLeadingComments(),
+	}
+	if len(tokens) > 0 {
+		first := tokens[0]
+		last := tokens[len(tokens)-1]
+		p.document.Span = ast.SourceSpan{
+			File:      p.fileName,
+			StartLine: first.Line,
+			StartCol:  first.Column,
+			EndLine:   last.EndLine,
+			EndCol:    last.EndColumn,
+		}
 	}
 
 	for !p.isAtEnd() {
 		if err := p.parseTopLevel(); err != nil {
-			return nil, err
+			p.recordError(err)
+			p.synchronizeTopLevel()
 		}
 	}
 
+	if canonicalSelf != "" {
+		p.visited[canonicalSelf] = p.document
+	}
+
+	if p.errorCount() > beforeErrCount {
+		return p.document, p.buildError()
+	}
 	return p.document, nil
 }
 
@@ -88,6 +261,9 @@ func (p *Parser) parseTopLevel() error {
 		return p.parseInclude()
 	case lexer.TOKEN_MODULE, lexer.TOKEN_NAMESPACE:
 		return p.parseNamespace()
+	case lexer.TOKEN_SEMICOLON:
+		p.advance()
+		return nil
 	case lexer.TOKEN_EOF:
 		return nil
 	default:
@@ -96,64 +272,224 @@ func (p *Parser) parseTopLevel() error {
 }
 
 func (p *Parser) parseInclude() error {
+	startTok := p.current()
 	p.advance() // consume #include
 
 	if !p.check(lexer.TOKEN_STRING_LITERAL) {
 		return p.error("expected string literal after #include")
 	}
 
-	includePath := p.current().Value
+	pathTok := p.current()
+	includePath := pathTok.Value
 	p.advance()
 
+	decl := &ast.IncludeDecl{
+		Path:             includePath,
+		Span:             p.spanBetween(startTok, pathTok),
+		LeadingComments:  startTok.LeadingComments,
+		TrailingComments: pathTok.TrailingComments,
+	}
 	p.document.Includes = append(p.document.Includes, includePath)
+	p.document.IncludeDecls = append(p.document.IncludeDecls, decl)
 
-	// Try to parse the included file
-	resolvedPath := p.resolveIncludePath(includePath)
-	if resolvedPath != "" {
-		content, err := os.ReadFile(resolvedPath)
-		if err == nil {
-			subParser := NewParser(string(content), resolvedPath, p.includePaths)
-			subParser.structs = p.structs
-			subParser.enums = p.enums
-			subDoc, subErr := subParser.ParseString(string(content))
-			if subErr == nil && subDoc != nil {
-				p.document.IncludedNamespaces = append(p.document.IncludedNamespaces, subDoc.IncludedNamespaces...)
-				p.document.IncludedNamespaces = append(p.document.IncludedNamespaces, subDoc.Namespaces...)
+	if p.skipIncludeLoads {
+		return nil
+	}
+
+	content, resolvedPath, err := p.loadIncludeFile(includePath)
+	if err != nil {
+		msg := fmt.Sprintf("cannot resolve #include %q: %v", includePath, err)
+		if p.strictIncludes {
+			p.addErrorAt(p.fileName, pathTok.Line, pathTok.Column, msg)
+		} else {
+			p.addWarningAt(p.fileName, pathTok.Line, pathTok.Column, msg)
+		}
+		return nil
+	}
+
+	decl.ResolvedPath = resolvedPath
+	canonical := p.canonicalKey(resolvedPath)
+
+	// Cycle detection via active include stack
+	for idx, active := range p.activeStack {
+		if active == canonical {
+			chain := append(append([]string(nil), p.activeStack[idx:]...), canonical)
+			p.addErrorAt(p.fileName, pathTok.Line, pathTok.Column,
+				fmt.Sprintf("circular #include detected: %s", strings.Join(chain, " -> ")))
+			return nil
+		}
+	}
+
+	// Track included file for dependency generation
+	if !p.includedFileSet[canonical] {
+		p.includedFileSet[canonical] = true
+		p.document.IncludedFiles = append(p.document.IncludedFiles, resolvedPath)
+	}
+
+	// Diamond include deduplication: already parsed cleanly earlier
+	if cached, ok := p.visited[canonical]; ok {
+		p.mergeIncludedDocument(cached)
+		return nil
+	}
+
+	// Build include paths for child parser (include child's own dir first for relative sibling includes)
+	childIncludePaths := p.includePaths
+	if p.sourceTree == nil && resolvedPath != "" {
+		childDir := filepath.Dir(resolvedPath)
+		childIncludePaths = append([]string{childDir}, p.includePaths...)
+	}
+
+	subParser := &Parser{
+		input:           string(content),
+		fileName:        resolvedPath,
+		includePaths:    childIncludePaths,
+		sourceTree:      p.sourceTree,
+		strictIncludes:  p.strictIncludes,
+		strictExplicit:  true,
+		collector:       p.collector,
+		ownCollector:    p.ownCollector,
+		structs:         p.structs,
+		enums:           p.enums,
+		activeStack:     append(append([]string(nil), p.activeStack...), canonical),
+		visited:         p.visited,
+		includedFileSet: make(map[string]bool),
+		includedNsAdded: make(map[*ast.Namespace]bool),
+	}
+
+	subDoc, subErr := subParser.parseInternal(string(content))
+	if subDoc != nil {
+		p.mergeIncludedDocument(subDoc)
+		for _, f := range subDoc.IncludedFiles {
+			cKey := p.canonicalKey(f)
+			if !p.includedFileSet[cKey] {
+				p.includedFileSet[cKey] = true
+				p.document.IncludedFiles = append(p.document.IncludedFiles, f)
 			}
-			// Merge type registries
-			for k, v := range subParser.structs {
-				p.structs[k] = v
-			}
-			for k, v := range subParser.enums {
-				p.enums[k] = v
-			}
+		}
+	}
+	if subErr != nil {
+		// Child errors were already emitted to the shared ErrorCollector if ownCollector/collector
+		// matched; ensure at least one error is recorded if a custom collector missed it.
+		if p.ownCollector != nil && !p.ownCollector.HasErrors() {
+			p.addErrorAt(resolvedPath, 0, 0, subErr.Error())
 		}
 	}
 
 	return nil
 }
 
+func (p *Parser) mergeIncludedDocument(subDoc *ast.Document) {
+	for _, ns := range subDoc.IncludedNamespaces {
+		if !p.includedNsAdded[ns] {
+			p.includedNsAdded[ns] = true
+			p.document.IncludedNamespaces = append(p.document.IncludedNamespaces, ns)
+		}
+	}
+	for _, ns := range subDoc.Namespaces {
+		if !p.includedNsAdded[ns] {
+			p.includedNsAdded[ns] = true
+			p.document.IncludedNamespaces = append(p.document.IncludedNamespaces, ns)
+		}
+	}
+}
+
+func (p *Parser) loadIncludeFile(includePath string) ([]byte, string, error) {
+	cleanInclude := strings.Trim(strings.TrimSpace(includePath), "\"")
+	if cleanInclude == "" {
+		return nil, "", fmt.Errorf("empty include path")
+	}
+
+	if p.sourceTree != nil {
+		if data, resolved, err := p.sourceTree.Open(cleanInclude); err == nil {
+			return data, resolved, nil
+		}
+		// Try relative to current file's virtual/disk directory if applicable
+		if p.fileName != "" {
+			dir := path.Dir(strings.ReplaceAll(p.fileName, "\\", "/"))
+			if dir != "" && dir != "." {
+				relCandidate := path.Join(dir, cleanInclude)
+				if data, resolved, err := p.sourceTree.Open(relCandidate); err == nil {
+					return data, resolved, nil
+				}
+			}
+		}
+		return nil, "", fmt.Errorf("%w: %s", ErrFileNotFound, cleanInclude)
+	}
+
+	resolvedPath := p.resolveIncludePath(cleanInclude)
+	if resolvedPath == "" {
+		return nil, "", fmt.Errorf("%w: %s", ErrFileNotFound, cleanInclude)
+	}
+	data, err := os.ReadFile(resolvedPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, resolvedPath, nil
+}
+
 func (p *Parser) resolveIncludePath(includePath string) string {
-	// Remove quotes if present
 	includePath = strings.Trim(includePath, "\"")
+
+	// Try directory of current file first if present
+	if p.fileName != "" {
+		curDir := filepath.Dir(p.fileName)
+		if curDir != "" && curDir != "." {
+			candidate := filepath.Join(curDir, includePath)
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate
+			}
+		}
+	}
 
 	// Try each include path
 	for _, basePath := range p.includePaths {
 		fullPath := filepath.Join(basePath, includePath)
-		if _, err := os.Stat(fullPath); err == nil {
+		if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
 			return fullPath
 		}
 	}
 
-	// Try current directory
-	if _, err := os.Stat(includePath); err == nil {
+	// Try current working directory
+	if info, err := os.Stat(includePath); err == nil && !info.IsDir() {
 		return includePath
 	}
 
 	return ""
 }
 
+func (p *Parser) canonicalKey(filePath string) string {
+	if filePath == "" {
+		return ""
+	}
+	if _, ok := p.sourceTree.(*MemorySourceTree); ok {
+		return normalizeVirtualPath(filePath)
+	}
+	if dst, ok := p.sourceTree.(*DiskSourceTree); ok {
+		if diskPath, found := dst.VirtualFileToDiskFile(filePath); found {
+			return filepath.Clean(diskPath)
+		}
+	}
+	if _, err := os.Stat(filePath); err == nil {
+		if abs, absErr := filepath.Abs(filePath); absErr == nil {
+			return filepath.Clean(abs)
+		}
+	}
+	if len(p.includePaths) > 0 {
+		for _, base := range p.includePaths {
+			cand := filepath.Join(base, filePath)
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+				if abs, absErr := filepath.Abs(cand); absErr == nil {
+					return filepath.Clean(abs)
+				}
+				return filepath.Clean(cand)
+			}
+		}
+	}
+	return filepath.Clean(filePath)
+}
+
 func (p *Parser) parseNamespace() error {
+	startTok := p.current()
 	p.advance() // consume 'namespace' or 'module'
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
@@ -167,21 +503,34 @@ func (p *Parser) parseNamespace() error {
 		return p.error("expected '{' after namespace name")
 	}
 
-	ns := &ast.Namespace{Name: name}
+	ns := &ast.Namespace{
+		Name:            name,
+		LeadingComments: startTok.LeadingComments,
+	}
 	p.currentNs = ns
 
 	for !p.check(lexer.TOKEN_RBRACE) && !p.isAtEnd() {
 		if err := p.parseNamespaceContent(); err != nil {
-			return err
+			p.recordError(err)
+			p.synchronizeNamespace()
 		}
 	}
 
+	endTok := p.current()
 	if !p.consume(lexer.TOKEN_RBRACE) {
+		p.currentNs = nil
+		p.document.Namespaces = append(p.document.Namespaces, ns)
 		return p.error("expected '}' at end of namespace")
 	}
 
 	// Optional semicolon after namespace
-	p.consume(lexer.TOKEN_SEMICOLON)
+	if p.check(lexer.TOKEN_SEMICOLON) {
+		endTok = p.current()
+		p.advance()
+	}
+
+	ns.Span = p.spanBetween(startTok, endTok)
+	ns.TrailingComments = endTok.TrailingComments
 
 	p.document.Namespaces = append(p.document.Namespaces, ns)
 	p.currentNs = nil
@@ -212,6 +561,7 @@ func (p *Parser) parseNamespaceContent() error {
 }
 
 func (p *Parser) parseStruct() error {
+	startTok := p.current()
 	p.advance() // consume 'struct'
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
@@ -226,25 +576,35 @@ func (p *Parser) parseStruct() error {
 	}
 
 	s := &ast.Struct{
-		Name: name,
-		SID:  p.currentNs.Name + "::" + name,
+		Name:            name,
+		SID:             p.currentNs.Name + "::" + name,
+		LeadingComments: startTok.LeadingComments,
 	}
 
 	for !p.check(lexer.TOKEN_RBRACE) && !p.isAtEnd() {
 		field, err := p.parseField()
 		if err != nil {
-			return err
+			p.recordError(err)
+			p.synchronizeToMemberEnd()
+			continue
 		}
 		if field != nil {
 			s.Fields = append(s.Fields, field)
 		}
 	}
 
+	endTok := p.current()
 	if !p.consume(lexer.TOKEN_RBRACE) {
 		return p.error("expected '}' at end of struct")
 	}
 
-	p.consume(lexer.TOKEN_SEMICOLON)
+	if p.check(lexer.TOKEN_SEMICOLON) {
+		endTok = p.current()
+		p.advance()
+	}
+
+	s.Span = p.spanBetween(startTok, endTok)
+	s.TrailingComments = endTok.TrailingComments
 
 	p.currentNs.Structs = append(p.currentNs.Structs, s)
 	p.structs[s.SID] = s
@@ -255,17 +615,18 @@ func (p *Parser) parseStruct() error {
 
 func (p *Parser) parseField() (*ast.Field, error) {
 	// Field format: tag require/optional type name [= default];
+	if p.check(lexer.TOKEN_SEMICOLON) {
+		p.advance()
+		return nil, nil
+	}
 	if !p.check(lexer.TOKEN_INTEGER) {
-		if p.check(lexer.TOKEN_SEMICOLON) {
-			p.advance()
-			return nil, nil
-		}
 		return nil, p.error("expected field tag number")
 	}
 
-	tag, err := strconv.Atoi(p.current().Value)
+	startTok := p.current()
+	tag, err := strconv.Atoi(startTok.Value)
 	if err != nil {
-		return nil, p.error("invalid tag number: %s", p.current().Value)
+		return nil, p.error("invalid tag number: %s", startTok.Value)
 	}
 	p.advance()
 
@@ -313,10 +674,11 @@ func (p *Parser) parseField() (*ast.Field, error) {
 	}
 
 	field := &ast.Field{
-		Tag:        tag,
-		IsRequired: isRequired,
-		Type:       fieldType,
-		Name:       name,
+		Tag:             tag,
+		IsRequired:      isRequired,
+		Type:            fieldType,
+		Name:            name,
+		LeadingComments: startTok.LeadingComments,
 	}
 
 	// Optional default value
@@ -330,9 +692,13 @@ func (p *Parser) parseField() (*ast.Field, error) {
 		field.DefaultValue = defaultValue
 	}
 
+	endTok := p.current()
 	if !p.consume(lexer.TOKEN_SEMICOLON) {
 		return nil, p.error("expected ';' after field")
 	}
+
+	field.Span = p.spanBetween(startTok, endTok)
+	field.TrailingComments = endTok.TrailingComments
 
 	return field, nil
 }
@@ -443,8 +809,10 @@ func (p *Parser) parseMapType() (ast.Type, error) {
 }
 
 func (p *Parser) parseCustomType() (ast.Type, error) {
+	startTok := p.current()
+	endTok := startTok
 	var parts []string
-	parts = append(parts, p.current().Value)
+	parts = append(parts, startTok.Value)
 	p.advance()
 
 	for p.check(lexer.TOKEN_SCOPE) {
@@ -452,7 +820,8 @@ func (p *Parser) parseCustomType() (ast.Type, error) {
 		if !p.check(lexer.TOKEN_IDENTIFIER) {
 			return nil, p.error("expected identifier after '::'")
 		}
-		parts = append(parts, p.current().Value)
+		endTok = p.current()
+		parts = append(parts, endTok.Value)
 		p.advance()
 	}
 
@@ -467,10 +836,12 @@ func (p *Parser) parseCustomType() (ast.Type, error) {
 		Name:      fullName,
 		Namespace: namespace,
 		TypeName_: typeName,
+		Span:      p.spanBetween(startTok, endTok),
 	}, nil
 }
 
 func (p *Parser) parseEnum() error {
+	startTok := p.current()
 	p.advance() // consume 'enum'
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
@@ -485,8 +856,9 @@ func (p *Parser) parseEnum() error {
 	}
 
 	e := &ast.Enum{
-		Name: name,
-		SID:  p.currentNs.Name + "::" + name,
+		Name:            name,
+		SID:             p.currentNs.Name + "::" + name,
+		LeadingComments: startTok.LeadingComments,
 	}
 
 	var nextValue int64 = 0
@@ -499,21 +871,28 @@ func (p *Parser) parseEnum() error {
 			break
 		}
 
-		memberName := p.current().Value
+		memberStart := p.current()
+		memberEnd := memberStart
+		memberName := memberStart.Value
 		p.advance()
 
-		member := &ast.EnumMember{Name: memberName}
+		member := &ast.EnumMember{
+			Name:            memberName,
+			LeadingComments: memberStart.LeadingComments,
+		}
 
 		if p.check(lexer.TOKEN_EQUALS) {
 			p.advance()
 			if p.check(lexer.TOKEN_INTEGER) {
-				val, _ := strconv.ParseInt(p.current().Value, 0, 64)
+				memberEnd = p.current()
+				val, _ := strconv.ParseInt(memberEnd.Value, 0, 64)
 				p.advance()
 				member.HasValue = true
 				member.Value = val
 				nextValue = val + 1
 			} else if p.check(lexer.TOKEN_IDENTIFIER) {
-				refName := p.current().Value
+				memberEnd = p.current()
+				refName := memberEnd.Value
 				p.advance()
 				found := false
 				for _, prev := range e.Members {
@@ -537,19 +916,41 @@ func (p *Parser) parseEnum() error {
 			nextValue++
 		}
 
-		e.Members = append(e.Members, member)
-
-		if !p.check(lexer.TOKEN_COMMA) {
-			break
+		trailing := memberEnd.TrailingComments
+		if p.check(lexer.TOKEN_COMMA) {
+			commaTok := p.current()
+			if commaTok.TrailingComments != "" {
+				if trailing != "" {
+					trailing += "\n" + commaTok.TrailingComments
+				} else {
+					trailing = commaTok.TrailingComments
+				}
+			}
+			p.advance()
+			member.Span = p.spanBetween(memberStart, memberEnd)
+			member.TrailingComments = trailing
+			e.Members = append(e.Members, member)
+			continue
 		}
-		p.advance()
+
+		member.Span = p.spanBetween(memberStart, memberEnd)
+		member.TrailingComments = trailing
+		e.Members = append(e.Members, member)
+		break
 	}
 
+	endTok := p.current()
 	if !p.consume(lexer.TOKEN_RBRACE) {
 		return p.error("expected '}' at end of enum")
 	}
 
-	p.consume(lexer.TOKEN_SEMICOLON)
+	if p.check(lexer.TOKEN_SEMICOLON) {
+		endTok = p.current()
+		p.advance()
+	}
+
+	e.Span = p.spanBetween(startTok, endTok)
+	e.TrailingComments = endTok.TrailingComments
 
 	p.currentNs.Enums = append(p.currentNs.Enums, e)
 	p.enums[e.SID] = e
@@ -559,6 +960,7 @@ func (p *Parser) parseEnum() error {
 }
 
 func (p *Parser) parseConst() error {
+	startTok := p.current()
 	p.advance() // consume 'const'
 
 	constType, err := p.parseType()
@@ -581,14 +983,18 @@ func (p *Parser) parseConst() error {
 		return err
 	}
 
+	endTok := p.current()
 	if !p.consume(lexer.TOKEN_SEMICOLON) {
 		return p.error("expected ';' after const")
 	}
 
 	c := &ast.Const{
-		Type:  constType,
-		Name:  name,
-		Value: value,
+		Type:             constType,
+		Name:             name,
+		Value:            value,
+		Span:             p.spanBetween(startTok, endTok),
+		LeadingComments:  startTok.LeadingComments,
+		TrailingComments: endTok.TrailingComments,
 	}
 
 	p.currentNs.Consts = append(p.currentNs.Consts, c)
@@ -613,7 +1019,7 @@ func (p *Parser) parseConstValue() (string, error) {
 		p.advance()
 		return "false", nil
 	case lexer.TOKEN_IDENTIFIER:
-		// Could be enum value
+		// Could be enum value or const identifier
 		var parts []string
 		parts = append(parts, p.current().Value)
 		p.advance()
@@ -631,6 +1037,7 @@ func (p *Parser) parseConstValue() (string, error) {
 }
 
 func (p *Parser) parseInterface() error {
+	startTok := p.current()
 	p.advance() // consume 'interface'
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
@@ -644,23 +1051,35 @@ func (p *Parser) parseInterface() error {
 		return p.error("expected '{' after interface name")
 	}
 
-	iface := &ast.Interface{Name: name}
+	iface := &ast.Interface{
+		Name:            name,
+		LeadingComments: startTok.LeadingComments,
+	}
 
 	for !p.check(lexer.TOKEN_RBRACE) && !p.isAtEnd() {
 		op, err := p.parseOperation()
 		if err != nil {
-			return err
+			p.recordError(err)
+			p.synchronizeToMemberEnd()
+			continue
 		}
 		if op != nil {
 			iface.Operations = append(iface.Operations, op)
 		}
 	}
 
+	endTok := p.current()
 	if !p.consume(lexer.TOKEN_RBRACE) {
 		return p.error("expected '}' at end of interface")
 	}
 
-	p.consume(lexer.TOKEN_SEMICOLON)
+	if p.check(lexer.TOKEN_SEMICOLON) {
+		endTok = p.current()
+		p.advance()
+	}
+
+	iface.Span = p.spanBetween(startTok, endTok)
+	iface.TrailingComments = endTok.TrailingComments
 
 	p.currentNs.Interfaces = append(p.currentNs.Interfaces, iface)
 
@@ -672,6 +1091,8 @@ func (p *Parser) parseOperation() (*ast.Operation, error) {
 		p.advance()
 		return nil, nil
 	}
+
+	startTok := p.current()
 
 	// Return type
 	returnType, err := p.parseType()
@@ -691,8 +1112,9 @@ func (p *Parser) parseOperation() (*ast.Operation, error) {
 	}
 
 	op := &ast.Operation{
-		Name:       name,
-		ReturnType: returnType,
+		Name:            name,
+		ReturnType:      returnType,
+		LeadingComments: startTok.LeadingComments,
 	}
 
 	// Parameters
@@ -713,14 +1135,19 @@ func (p *Parser) parseOperation() (*ast.Operation, error) {
 		return nil, p.error("expected ')' after parameters")
 	}
 
+	endTok := p.current()
 	if !p.consume(lexer.TOKEN_SEMICOLON) {
 		return nil, p.error("expected ';' after operation")
 	}
+
+	op.Span = p.spanBetween(startTok, endTok)
+	op.TrailingComments = endTok.TrailingComments
 
 	return op, nil
 }
 
 func (p *Parser) parseParam() (*ast.ParamDecl, error) {
+	startTok := p.current()
 	isOut := false
 	isRouteKey := false
 
@@ -740,18 +1167,23 @@ func (p *Parser) parseParam() (*ast.ParamDecl, error) {
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
 		return nil, p.error("expected parameter name")
 	}
-	name := p.current().Value
+	nameTok := p.current()
+	name := nameTok.Value
 	p.advance()
 
 	return &ast.ParamDecl{
-		Type:       paramType,
-		Name:       name,
-		IsOut:      isOut,
-		IsRouteKey: isRouteKey,
+		Type:             paramType,
+		Name:             name,
+		IsOut:            isOut,
+		IsRouteKey:       isRouteKey,
+		Span:             p.spanBetween(startTok, nameTok),
+		LeadingComments:  startTok.LeadingComments,
+		TrailingComments: nameTok.TrailingComments,
 	}, nil
 }
 
 func (p *Parser) parseKey() error {
+	startTok := p.current()
 	p.advance() // consume 'key'
 
 	if !p.consume(lexer.TOKEN_LBRACKET) {
@@ -793,18 +1225,84 @@ func (p *Parser) parseKey() error {
 		p.advance()
 	}
 
+	endTok := p.current()
 	if !p.consume(lexer.TOKEN_RBRACKET) {
 		return p.error("expected ']' at end of key")
 	}
 
-	p.consume(lexer.TOKEN_SEMICOLON)
+	if p.check(lexer.TOKEN_SEMICOLON) {
+		endTok = p.current()
+		p.advance()
+	}
 
-	// Find and update the struct
-	if s, ok := p.structs[structName]; ok {
+	kd := &ast.KeyDecl{
+		StructName:       structName,
+		Fields:           keys,
+		Span:             p.spanBetween(startTok, endTok),
+		LeadingComments:  startTok.LeadingComments,
+		TrailingComments: endTok.TrailingComments,
+	}
+	p.currentNs.KeyDecls = append(p.currentNs.KeyDecls, kd)
+
+	// Find and update the struct (prefer same-namespace scoped lookup first)
+	if s, ok := p.structs[p.currentNs.Name+"::"+structName]; ok {
+		s.Keys = keys
+	} else if s, ok := p.structs[structName]; ok {
 		s.Keys = keys
 	}
 
 	return nil
+}
+
+// Synchronization helpers for multi-error recovery
+
+func (p *Parser) synchronizeTopLevel() {
+	if p.isAtEnd() {
+		return
+	}
+	p.advance()
+	for !p.isAtEnd() {
+		switch p.current().Type {
+		case lexer.TOKEN_INCLUDE, lexer.TOKEN_MODULE, lexer.TOKEN_NAMESPACE:
+			return
+		}
+		p.advance()
+	}
+}
+
+func (p *Parser) synchronizeNamespace() {
+	if p.isAtEnd() || p.check(lexer.TOKEN_RBRACE) {
+		return
+	}
+	p.advance()
+	for !p.isAtEnd() {
+		switch p.current().Type {
+		case lexer.TOKEN_RBRACE, lexer.TOKEN_STRUCT, lexer.TOKEN_ENUM,
+			lexer.TOKEN_CONST, lexer.TOKEN_INTERFACE, lexer.TOKEN_KEY:
+			return
+		case lexer.TOKEN_SEMICOLON:
+			p.advance()
+			return
+		}
+		p.advance()
+	}
+}
+
+func (p *Parser) synchronizeToMemberEnd() {
+	if p.isAtEnd() || p.check(lexer.TOKEN_RBRACE) {
+		return
+	}
+	p.advance()
+	for !p.isAtEnd() {
+		if p.check(lexer.TOKEN_SEMICOLON) {
+			p.advance()
+			return
+		}
+		if p.check(lexer.TOKEN_RBRACE) {
+			return
+		}
+		p.advance()
+	}
 }
 
 // Helper methods
@@ -838,8 +1336,82 @@ func (p *Parser) isAtEnd() bool {
 	return p.current().Type == lexer.TOKEN_EOF
 }
 
+func (p *Parser) spanBetween(start, end lexer.Token) ast.SourceSpan {
+	endLine := end.EndLine
+	endCol := end.EndColumn
+	if endLine == 0 {
+		endLine = end.Line
+		endCol = end.Column
+	}
+	return ast.SourceSpan{
+		File:      p.fileName,
+		StartLine: start.Line,
+		StartCol:  start.Column,
+		EndLine:   endLine,
+		EndCol:    endCol,
+	}
+}
+
+type parseErr struct {
+	file string
+	line int
+	col  int
+	msg  string
+}
+
+func (e *parseErr) Error() string {
+	return fmt.Sprintf("%s:%d:%d: %s", e.file, e.line, e.col, e.msg)
+}
+
 func (p *Parser) error(format string, args ...interface{}) error {
 	token := p.current()
-	msg := fmt.Sprintf(format, args...)
-	return fmt.Errorf("%s:%d:%d: %s", p.fileName, token.Line, token.Column, msg)
+	return &parseErr{
+		file: p.fileName,
+		line: token.Line,
+		col:  token.Column,
+		msg:  fmt.Sprintf(format, args...),
+	}
+}
+
+func (p *Parser) recordError(err error) {
+	if err == nil {
+		return
+	}
+	if pe, ok := err.(*parseErr); ok {
+		p.addErrorAt(pe.file, pe.line, pe.col, pe.msg)
+		return
+	}
+	p.addErrorAt(p.fileName, p.current().Line, p.current().Column, err.Error())
+}
+
+func (p *Parser) addErrorAt(file string, line, col int, msg string) {
+	if p.collector != nil {
+		p.collector.AddError(file, line, col, msg)
+	}
+	if p.ownCollector != nil && p.collector != p.ownCollector {
+		p.ownCollector.AddError(file, line, col, msg)
+	}
+}
+
+func (p *Parser) addWarningAt(file string, line, col int, msg string) {
+	if p.collector != nil {
+		p.collector.AddWarning(file, line, col, msg)
+	}
+	if p.ownCollector != nil && p.collector != p.ownCollector {
+		p.ownCollector.AddWarning(file, line, col, msg)
+	}
+}
+
+func (p *Parser) errorCount() int {
+	if p.ownCollector == nil {
+		return 0
+	}
+	return len(p.ownCollector.Errors())
+}
+
+func (p *Parser) buildError() error {
+	if p.ownCollector != nil {
+		return p.ownCollector.Err()
+	}
+	return nil
 }

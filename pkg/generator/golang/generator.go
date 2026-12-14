@@ -22,14 +22,18 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
 )
 
 // Generator generates Go code compatible with github.com/TarsCloud/TarsGo.
 type Generator struct {
-	baseDir string
-	enums   map[string]*ast.Enum
-	structs map[string]*ast.Struct
-	vc      int
+	baseDir      string
+	modulePrefix string
+	enums        map[string]*ast.Enum
+	structs      map[string]*ast.Struct
+	enumNs       map[*ast.Enum]string
+	structNs     map[*ast.Struct]string
+	vc           int
 }
 
 // NewGenerator creates a new Go generator.
@@ -37,39 +41,107 @@ func NewGenerator(baseDir string) *Generator {
 	return &Generator{baseDir: baseDir}
 }
 
+// SetModulePrefix sets the Go import path prefix used for cross-namespace #include imports
+// (e.g. "example.com/myapp/gen" -> import "example.com/myapp/gen/commonns").
+func (g *Generator) SetModulePrefix(prefix string) {
+	g.modulePrefix = strings.TrimRight(strings.TrimSpace(prefix), "/")
+}
+
+// NewCodeGenerator returns a compiler.CodeGenerator for Go (TarsGo).
+// Supports --go_opt=module=<import-prefix> (or import_prefix=<import-prefix>).
+func NewCodeGenerator() compiler.CodeGenerator {
+	return &compiler.FuncGenerator{
+		LangName:        "go",
+		LangAliases:     []string{"golang"},
+		LangDescription: "Go 语言代码",
+		LangFileExt:     ".go",
+		Features:        compiler.FeatureDescriptorPool,
+		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			g := NewGenerator("")
+			if mod := req.Option("module", req.Option("import_prefix", "")); mod != "" {
+				g.SetModulePrefix(mod)
+			}
+			files, err := g.GenerateFiles(req.Document, req.BaseName)
+			if err != nil {
+				return err
+			}
+			return compiler.WriteFileMap(ctx, files)
+		},
+	}
+}
+
 // Generate generates Go code for the document.
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
-	g.indexDocument(doc)
-	for _, ns := range doc.Namespaces {
-		if err := g.generateNamespace(doc, ns, baseName); err != nil {
+	files, err := g.GenerateFiles(doc, baseName)
+	if err != nil {
+		return err
+	}
+	for rel, data := range files {
+		fullPath := filepath.Join(g.baseDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(fullPath, data, 0644); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// GenerateFiles renders all Go files for doc into an in-memory map[relPath][]byte.
+func (g *Generator) GenerateFiles(doc *ast.Document, baseName string) (map[string][]byte, error) {
+	g.indexDocument(doc)
+	out := make(map[string][]byte, len(doc.Namespaces))
+	for _, ns := range doc.Namespaces {
+		rel, data, err := g.renderNamespace(doc, ns, baseName)
+		if err != nil {
+			return nil, err
+		}
+		out[rel] = data
+	}
+	return out, nil
+}
+
 func (g *Generator) indexDocument(doc *ast.Document) {
 	g.enums = make(map[string]*ast.Enum)
 	g.structs = make(map[string]*ast.Struct)
-	for _, ns := range doc.Namespaces {
+	g.enumNs = make(map[*ast.Enum]string)
+	g.structNs = make(map[*ast.Struct]string)
+
+	indexNs := func(ns *ast.Namespace) {
 		for _, e := range ns.Enums {
 			g.enums[ns.Name+"::"+e.Name] = e
+			g.enumNs[e] = ns.Name
 			if _, ok := g.enums[e.Name]; !ok {
 				g.enums[e.Name] = e
 			}
 		}
 		for _, s := range ns.Structs {
 			g.structs[ns.Name+"::"+s.Name] = s
+			g.structNs[s] = ns.Name
 			if _, ok := g.structs[s.Name]; !ok {
 				g.structs[s.Name] = s
 			}
 		}
+	}
+
+	for _, ns := range doc.IncludedNamespaces {
+		indexNs(ns)
+	}
+	for _, ns := range doc.Namespaces {
+		indexNs(ns)
 	}
 }
 
 func (g *Generator) isEnum(t ast.Type, currentNs string) (*ast.Enum, bool) {
 	ct, ok := t.(*ast.CustomType)
 	if !ok {
+		return nil, false
+	}
+	if ct.ResolvedKind == ast.ResolvedEnum && ct.ResolvedEnum != nil {
+		return ct.ResolvedEnum, true
+	}
+	if ct.ResolvedKind == ast.ResolvedStruct {
 		return nil, false
 	}
 	if e, exists := g.enums[ct.Name]; exists {
@@ -102,10 +174,95 @@ func (g *Generator) nextVarCount() string {
 	return strconv.Itoa(g.vc)
 }
 
-func (g *Generator) generateNamespace(doc *ast.Document, ns *ast.Namespace, baseName string) error {
+func (g *Generator) collectExternalNamespaces(ns *ast.Namespace) []string {
+	curLower := strings.ToLower(ns.Name)
+	seen := make(map[string]bool)
+
+	var walkType func(t ast.Type)
+	walkType = func(t ast.Type) {
+		if t == nil {
+			return
+		}
+		switch v := t.(type) {
+		case *ast.VectorType:
+			walkType(v.ElementType)
+		case *ast.MapType:
+			walkType(v.KeyType)
+			walkType(v.ValueType)
+		case *ast.CustomType:
+			owner := g.customTypeNamespace(v, ns.Name)
+			if owner != "" {
+				lower := strings.ToLower(owner)
+				if lower != curLower {
+					seen[lower] = true
+				}
+			}
+		}
+	}
+
+	for _, c := range ns.Consts {
+		walkType(c.Type)
+	}
+	for _, s := range ns.Structs {
+		for _, f := range s.Fields {
+			walkType(f.Type)
+		}
+	}
+	for _, iface := range ns.Interfaces {
+		for _, op := range iface.Operations {
+			walkType(op.ReturnType)
+			for _, p := range op.Params {
+				walkType(p.Type)
+			}
+		}
+	}
+
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (g *Generator) customTypeNamespace(ct *ast.CustomType, currentNs string) string {
+	if ct == nil {
+		return ""
+	}
+	if ct.Namespace != "" {
+		return ct.Namespace
+	}
+	if ct.ResolvedSID != "" {
+		if idx := strings.LastIndex(ct.ResolvedSID, "::"); idx >= 0 {
+			return ct.ResolvedSID[:idx]
+		}
+	}
+	if currentNs != "" {
+		if _, ok := g.structs[currentNs+"::"+ct.TypeName_]; ok {
+			return currentNs
+		}
+		if _, ok := g.enums[currentNs+"::"+ct.TypeName_]; ok {
+			return currentNs
+		}
+	}
+	if s, ok := g.structs[ct.TypeName_]; ok {
+		if nsName, ok2 := g.structNs[s]; ok2 {
+			return nsName
+		}
+	}
+	if e, ok := g.enums[ct.TypeName_]; ok {
+		if nsName, ok2 := g.enumNs[e]; ok2 {
+			return nsName
+		}
+	}
+	return ""
+}
+
+func (g *Generator) renderNamespace(doc *ast.Document, ns *ast.Namespace, baseName string) (string, []byte, error) {
 	var sb strings.Builder
 
 	hasInterfaces := len(ns.Interfaces) > 0
+	extNamespaces := g.collectExternalNamespaces(ns)
 
 	// Header
 	sb.WriteString("// Code generated by tarsc. DO NOT EDIT.\n\n")
@@ -132,6 +289,16 @@ func (g *Generator) generateNamespace(doc *ast.Document, ns *ast.Namespace, base
 		sb.WriteString("\t\"github.com/TarsCloud/TarsGo/tars/util/endpoint\"\n")
 		sb.WriteString("\t\"github.com/TarsCloud/TarsGo/tars/util/tools\"\n")
 	}
+	if len(extNamespaces) > 0 {
+		sb.WriteString("\n")
+		for _, ext := range extNamespaces {
+			importPath := ext
+			if g.modulePrefix != "" {
+				importPath = g.modulePrefix + "/" + ext
+			}
+			sb.WriteString(fmt.Sprintf("\t%q\n", importPath))
+		}
+	}
 	sb.WriteString(")\n\n")
 
 	// Reference imports to avoid unused-import compile errors
@@ -154,7 +321,7 @@ func (g *Generator) generateNamespace(doc *ast.Document, ns *ast.Namespace, base
 		sb.WriteString("// Constants\n")
 		sb.WriteString("const (\n")
 		for _, c := range ns.Consts {
-			sb.WriteString(fmt.Sprintf("\t%s %s = %s\n", g.toGoExported(c.Name), g.toGoType(c.Type), c.Value))
+			sb.WriteString(fmt.Sprintf("\t%s %s = %s\n", g.toGoExported(c.Name), g.toGoTypeWithNs(c.Type, ns.Name), c.Value))
 		}
 		sb.WriteString(")\n\n")
 	}
@@ -180,16 +347,11 @@ func (g *Generator) generateNamespace(doc *ast.Document, ns *ast.Namespace, base
 	src := []byte(sb.String())
 	formatted, err := format.Source(src)
 	if err != nil {
-		return fmt.Errorf("go/format generated code for %s: %w\n--- source ---\n%s", baseName, err, string(src))
+		return "", nil, fmt.Errorf("go/format generated code for %s: %w\n--- source ---\n%s", baseName, err, string(src))
 	}
 
-	dir := filepath.Join(g.baseDir, strings.ToLower(ns.Name))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
-	filePath := filepath.Join(dir, baseName+".go")
-	return os.WriteFile(filePath, formatted, 0644)
+	relPath := strings.ToLower(ns.Name) + "/" + baseName + ".go"
+	return relPath, formatted, nil
 }
 
 func (g *Generator) generateEnum(e *ast.Enum) string {
@@ -221,7 +383,7 @@ func (g *Generator) generateStruct(s *ast.Struct, currentNs string) string {
 	sb.WriteString(fmt.Sprintf("// %s struct\n", s.Name))
 	sb.WriteString(fmt.Sprintf("type %s struct {\n", s.Name))
 	for _, f := range s.Fields {
-		goType := g.toGoType(f.Type)
+		goType := g.toGoTypeWithNs(f.Type, currentNs)
 		tag := fmt.Sprintf("`json:\"%s\" tars:\"%s,tag:%d,require:%t\"`", f.Name, f.Name, f.Tag, f.IsRequired)
 		sb.WriteString(fmt.Sprintf("\t%s %s %s\n", g.toGoExported(f.Name), goType, tag))
 	}
@@ -416,7 +578,7 @@ func (g *Generator) emitReadVar(sb *strings.Builder, expr string, t ast.Type, ta
 		sb.WriteString("\tif ty == codec.LIST {\n")
 		sb.WriteString("\t\terr = readBuf.ReadInt32(&length, 0, true)\n")
 		sb.WriteString(retErr)
-		sb.WriteString(fmt.Sprintf("\t\t%s = make(%s, length)\n", expr, g.toGoType(v)))
+		sb.WriteString(fmt.Sprintf("\t\t%s = make(%s, length)\n", expr, g.toGoTypeWithNs(v, currentNs)))
 		sb.WriteString(fmt.Sprintf("\t\tfor %s, %s := int32(0), length; %s < %s; %s++ {\n", idx, end, idx, end, idx))
 		g.emitReadVar(sb, fmt.Sprintf("%s[%s]", expr, idx), v.ElementType, 0, true, currentNs, hasRet)
 		sb.WriteString("\t\t}\n")
@@ -463,10 +625,10 @@ func (g *Generator) emitReadVar(sb *strings.Builder, expr string, t ast.Type, ta
 		}
 		sb.WriteString("\terr = readBuf.ReadInt32(&length, 0, true)\n")
 		sb.WriteString(retErr)
-		sb.WriteString(fmt.Sprintf("\t%s = make(%s)\n", expr, g.toGoType(v)))
+		sb.WriteString(fmt.Sprintf("\t%s = make(%s)\n", expr, g.toGoTypeWithNs(v, currentNs)))
 		sb.WriteString(fmt.Sprintf("\tfor %s, %s := int32(0), length; %s < %s; %s++ {\n", idx, end, idx, end, idx))
-		sb.WriteString(fmt.Sprintf("\t\tvar %s %s\n", kVar, g.toGoType(v.KeyType)))
-		sb.WriteString(fmt.Sprintf("\t\tvar %s %s\n", vVar, g.toGoType(v.ValueType)))
+		sb.WriteString(fmt.Sprintf("\t\tvar %s %s\n", kVar, g.toGoTypeWithNs(v.KeyType, currentNs)))
+		sb.WriteString(fmt.Sprintf("\t\tvar %s %s\n", vVar, g.toGoTypeWithNs(v.ValueType, currentNs)))
 		g.emitReadVar(sb, kVar, v.KeyType, 0, true, currentNs, hasRet)
 		g.emitReadVar(sb, vVar, v.ValueType, 1, true, currentNs, hasRet)
 		sb.WriteString(fmt.Sprintf("\t\t%s[%s] = %s\n", expr, kVar, vVar))
@@ -552,7 +714,7 @@ func (g *Generator) generateInterface(iface *ast.Interface, currentNs string) st
 func (g *Generator) formatGoParamList(params []*ast.ParamDecl, currentNs string) string {
 	var parts []string
 	for _, p := range params {
-		goType := g.toGoType(p.Type)
+		goType := g.toGoTypeWithNs(p.Type, currentNs)
 		if p.IsOut || g.isStruct(p.Type, currentNs) {
 			goType = "*" + goType
 		}
@@ -572,7 +734,7 @@ func (g *Generator) formatServantMethodSig(op *ast.Operation, withCtx bool, curr
 	}
 	hasRet := !isVoidType(op.ReturnType)
 	if hasRet {
-		return fmt.Sprintf("%s(%s) (ret %s, err error)", methodName, strings.Join(params, ", "), g.toGoType(op.ReturnType))
+		return fmt.Sprintf("%s(%s) (ret %s, err error)", methodName, strings.Join(params, ", "), g.toGoTypeWithNs(op.ReturnType, currentNs))
 	}
 	return fmt.Sprintf("%s(%s) (err error)", methodName, strings.Join(params, ", "))
 }
@@ -603,7 +765,7 @@ func (g *Generator) generateProxyOp(sb *strings.Builder, ifaceName string, op *a
 	if !withCtx {
 		retSig := "error"
 		if !isVoidType(op.ReturnType) {
-			retSig = fmt.Sprintf("(%s, error)", g.toGoType(op.ReturnType))
+			retSig = fmt.Sprintf("(%s, error)", g.toGoTypeWithNs(op.ReturnType, currentNs))
 		}
 		sb.WriteString(fmt.Sprintf("func (obj *%s) %s(%s) %s {\n", ifaceName, fnName, strings.Join(params, ", "), retSig))
 		var fwd []string
@@ -620,7 +782,7 @@ func (g *Generator) generateProxyOp(sb *strings.Builder, ifaceName string, op *a
 	g.vc = 0
 	if hasRet {
 		sb.WriteString(fmt.Sprintf("func (obj *%s) %s(%s) (ret %s, err error) {\n",
-			ifaceName, fnName, strings.Join(params, ", "), g.toGoType(op.ReturnType)))
+			ifaceName, fnName, strings.Join(params, ", "), g.toGoTypeWithNs(op.ReturnType, currentNs)))
 	} else {
 		sb.WriteString(fmt.Sprintf("func (obj *%s) %s(%s) (err error) {\n",
 			ifaceName, fnName, strings.Join(params, ", ")))
@@ -709,7 +871,7 @@ func (g *Generator) generateDispatch(sb *strings.Builder, iface *ast.Interface, 
 		sb.WriteString(fmt.Sprintf("\tcase %q:\n", op.Name))
 		inCount := 0
 		for _, p := range op.Params {
-			goType := g.toGoType(p.Type)
+			goType := g.toGoTypeWithNs(p.Type, currentNs)
 			sb.WriteString(fmt.Sprintf("\t\tvar %s %s\n", p.Name, goType))
 			switch p.Type.(type) {
 			case *ast.MapType:
@@ -777,7 +939,7 @@ func (g *Generator) generateDispatch(sb *strings.Builder, iface *ast.Interface, 
 		methodName := g.toGoExported(op.Name)
 		hasRet := !isVoidType(op.ReturnType)
 		if hasRet {
-			sb.WriteString(fmt.Sprintf("\t\tvar funRet %s\n", g.toGoType(op.ReturnType)))
+			sb.WriteString(fmt.Sprintf("\t\tvar funRet %s\n", g.toGoTypeWithNs(op.ReturnType, currentNs)))
 			sb.WriteString("\t\tif !withContext {\n")
 			sb.WriteString(fmt.Sprintf("\t\t\timp := val.(%sServant)\n", iface.Name))
 			sb.WriteString(fmt.Sprintf("\t\t\tfunRet, err = imp.%s(%s)\n", methodName, strings.Join(callArgs, ", ")))
@@ -872,6 +1034,10 @@ func (g *Generator) generateDispatch(sb *strings.Builder, iface *ast.Interface, 
 }
 
 func (g *Generator) toGoType(t ast.Type) string {
+	return g.toGoTypeWithNs(t, "")
+}
+
+func (g *Generator) toGoTypeWithNs(t ast.Type, currentNs string) string {
 	switch v := t.(type) {
 	case *ast.BuiltinType:
 		switch v.Kind {
@@ -910,10 +1076,14 @@ func (g *Generator) toGoType(t ast.Type) string {
 			return "string"
 		}
 	case *ast.VectorType:
-		return "[]" + g.toGoType(v.ElementType)
+		return "[]" + g.toGoTypeWithNs(v.ElementType, currentNs)
 	case *ast.MapType:
-		return fmt.Sprintf("map[%s]%s", g.toGoType(v.KeyType), g.toGoType(v.ValueType))
+		return fmt.Sprintf("map[%s]%s", g.toGoTypeWithNs(v.KeyType, currentNs), g.toGoTypeWithNs(v.ValueType, currentNs))
 	case *ast.CustomType:
+		owner := g.customTypeNamespace(v, currentNs)
+		if owner != "" && currentNs != "" && !strings.EqualFold(owner, currentNs) {
+			return strings.ToLower(owner) + "." + v.TypeName_
+		}
 		return v.TypeName_
 	}
 	return "interface{}"
@@ -932,6 +1102,15 @@ func (g *Generator) getGoDefault(f *ast.Field, currentNs string) string {
 			val := f.DefaultValue
 			if idx := strings.LastIndex(val, "::"); idx >= 0 {
 				val = val[idx+2:]
+			}
+			enumNs := g.enumNs[e]
+			if enumNs == "" {
+				if idx := strings.LastIndex(e.SID, "::"); idx >= 0 {
+					enumNs = e.SID[:idx]
+				}
+			}
+			if enumNs != "" && currentNs != "" && !strings.EqualFold(enumNs, currentNs) {
+				return strings.ToLower(enumNs) + "." + e.Name + "_" + val
 			}
 			return e.Name + "_" + val
 		}

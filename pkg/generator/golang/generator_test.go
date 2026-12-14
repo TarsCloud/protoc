@@ -87,3 +87,74 @@ module DemoApp
 		}
 	}
 }
+
+func TestGenerateGoCrossNamespaceIncludeAndModulePrefix(t *testing.T) {
+	tmpDir := t.TempDir()
+	commonTars := `module InteropCommon {
+    enum CommonStatus {
+        COMMON_OK = 0,
+        COMMON_ERR = 2
+    };
+    struct CommonMeta {
+        0 require string traceId;
+    };
+};`
+	complexTars := `#include "common.tars"
+module InteropTest {
+    struct Envelope {
+        0 require InteropCommon::CommonMeta meta;
+        1 optional InteropCommon::CommonStatus status = COMMON_OK;
+        2 optional vector<InteropCommon::CommonMeta> history;
+    };
+    interface ComplexSvc {
+        InteropCommon::CommonStatus check(InteropCommon::CommonMeta meta, out InteropCommon::CommonMeta echoed);
+    };
+};`
+
+	if err := os.WriteFile(filepath.Join(tmpDir, "common.tars"), []byte(commonTars), 0644); err != nil {
+		t.Fatal(err)
+	}
+	complexPath := filepath.Join(tmpDir, "complex.tars")
+	if err := os.WriteFile(complexPath, []byte(complexTars), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := parser.NewParser(complexTars, complexPath, []string{tmpDir})
+	doc, err := p.Parse()
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+
+	outDir := t.TempDir()
+	gen := NewGenerator(outDir)
+	gen.SetModulePrefix("tars-interop-go/gen")
+	if err := gen.Generate(doc, "complex"); err != nil {
+		t.Fatalf("generate failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(outDir, "interoptest", "complex.go"))
+	if err != nil {
+		t.Fatalf("read complex.go: %v", err)
+	}
+	code := string(raw)
+
+	mustContain := []string{
+		`package interoptest`,
+		`"tars-interop-go/gen/interopcommon"`,
+		`Meta`,
+		`interopcommon.CommonMeta`,
+		`interopcommon.CommonStatus`,
+		`st.Status = interopcommon.CommonStatus_COMMON_OK`,
+		`buf.WriteInt32(int32(st.Status), 1)`,
+		`readBuf.ReadInt32((*int32)(&st.Status), 1, false)`,
+		`Check(meta *interopcommon.CommonMeta, echoed *interopcommon.CommonMeta) (ret interopcommon.CommonStatus, err error)`,
+	}
+	for _, want := range mustContain {
+		if !strings.Contains(code, want) {
+			t.Errorf("complex.go missing %q\n--- generated ---\n%s", want, code)
+		}
+	}
+	if strings.Contains(code, "st.Status.ResetDefault()") {
+		t.Errorf("included enum Status must not call .ResetDefault()")
+	}
+}

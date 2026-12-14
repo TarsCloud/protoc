@@ -1,0 +1,1172 @@
+/**
+ * Tencent is pleased to support the open source community by making Tars available.
+ *
+ * Copyright (C) 2016THL A29 Limited, a Tencent company. All rights reserved.
+ *
+ * Licensed under the BSD 3-Clause License (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://opensource.org/licenses/BSD-3-Clause
+ */
+
+package compiler
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/parser"
+)
+
+// CommandLineInterface mirrors google::protobuf::compiler::CommandLineInterface.
+// It registers built-in CodeGenerators, discovers external `tarsc-gen-<name>` plugins,
+// expands `@argfile` response files, parses both protoc-style flags and legacy tarsc
+// flags, runs Importer + DescriptorPool semantic validation, executes generators/plugins
+// into GeneratorContexts, and handles DescriptorSet I/O, dependency files, and diagnostics.
+type CommandLineInterface struct {
+	version   string
+	buildDate string
+
+	generators   []CodeGenerator
+	genByName    map[string]CodeGenerator
+	aliasToCanon map[string]string
+
+	stdout io.Writer
+	stderr io.Writer
+
+	colorReset  string
+	colorRed    string
+	colorGreen  string
+	colorYellow string
+	colorBlue   string
+	colorCyan   string
+	colorBold   string
+}
+
+// NewCommandLineInterface constructs a CommandLineInterface with default stdio streams.
+func NewCommandLineInterface(version, buildDate string) *CommandLineInterface {
+	cli := &CommandLineInterface{
+		version:      version,
+		buildDate:    buildDate,
+		genByName:    make(map[string]CodeGenerator),
+		aliasToCanon: make(map[string]string),
+		stdout:       os.Stdout,
+		stderr:       os.Stderr,
+		colorReset:   "\033[0m",
+		colorRed:     "\033[31m",
+		colorGreen:   "\033[32m",
+		colorYellow:  "\033[33m",
+		colorBlue:    "\033[34m",
+		colorCyan:    "\033[36m",
+		colorBold:    "\033[1m",
+	}
+	if os.Getenv("NO_COLOR") != "" {
+		cli.disableColors()
+	}
+	return cli
+}
+
+// SetStdout overrides the stdout writer (useful for testing).
+func (c *CommandLineInterface) SetStdout(w io.Writer) {
+	if w != nil {
+		c.stdout = w
+	}
+}
+
+// SetStderr overrides the stderr writer (useful for testing).
+func (c *CommandLineInterface) SetStderr(w io.Writer) {
+	if w != nil {
+		c.stderr = w
+	}
+}
+
+// RegisterGenerator registers a CodeGenerator under its canonical Name() and all Aliases().
+func (c *CommandLineInterface) RegisterGenerator(gen CodeGenerator) {
+	if gen == nil {
+		return
+	}
+	canon := strings.ToLower(strings.TrimSpace(gen.Name()))
+	if canon == "" {
+		return
+	}
+	if _, exists := c.genByName[canon]; !exists {
+		c.generators = append(c.generators, gen)
+	}
+	c.genByName[canon] = gen
+	c.aliasToCanon[canon] = canon
+	for _, alias := range gen.Aliases() {
+		a := strings.ToLower(strings.TrimSpace(alias))
+		if a != "" {
+			c.aliasToCanon[a] = canon
+		}
+	}
+}
+
+func (c *CommandLineInterface) canonicalLang(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if canon, ok := c.aliasToCanon[lower]; ok {
+		return canon
+	}
+	return lower
+}
+
+type outputDirective struct {
+	lang   string
+	opts   string
+	target string
+}
+
+type parsedCLIOptions struct {
+	outputs            []outputDirective
+	langOpts           map[string][]string
+	includePaths       []string
+	plugins            map[string]string
+	inputFiles         []string
+	descriptorSetOut   string
+	descriptorSetIn    []string
+	includeImports     bool
+	includeSourceInfo  bool
+	dependencyOut      string
+	fatalWarnings      bool
+	printFreeTags      bool
+	allowPathEscape    bool
+	verbose            bool
+	noColor            bool
+	showHelp           bool
+	showVersion        bool
+	showLangs          bool
+	legacyJavaPrefix   string
+	legacyJavaPackage  string
+	legacyJavaMode     string
+	legacyJavaServant  bool
+}
+
+// Run executes the CLI against args (excluding argv[0]) and returns the process exit code.
+func (c *CommandLineInterface) Run(args []string) int {
+	expanded, err := ExpandArgFiles(args)
+	if err != nil {
+		c.printError("%v", err)
+		return 1
+	}
+
+	opts, err := c.parseArgs(expanded)
+	if err != nil {
+		c.printError("%v", err)
+		return 1
+	}
+
+	if opts.noColor {
+		c.disableColors()
+	}
+
+	if opts.showHelp {
+		c.printUsage()
+		return 0
+	}
+	if opts.showVersion {
+		c.printVersion()
+		return 0
+	}
+	if opts.showLangs {
+		c.printLanguages()
+		return 0
+	}
+
+	// Merge legacy Java flags into java generator options.
+	c.applyLegacyJavaFlags(opts)
+
+	if len(opts.inputFiles) == 0 && len(opts.descriptorSetIn) == 0 {
+		c.printError("未指定输入文件")
+		fmt.Fprintln(c.stderr)
+		fmt.Fprintln(c.stderr, "用法: tarsc [--<lang>_out=[opts:]<目录> | -o <语言>:<目录>] <tars文件>...")
+		fmt.Fprintln(c.stderr, "运行 'tarsc --help' 查看详细帮助")
+		return 1
+	}
+
+	hasAction := len(opts.outputs) > 0 || opts.descriptorSetOut != "" || opts.printFreeTags
+	if !hasAction {
+		c.printError("未指定输出语言或操作")
+		fmt.Fprintln(c.stderr)
+		fmt.Fprintln(c.stderr, "请使用 --<lang>_out=<目录> 或 -o <语言>:<目录> 指定输出，例如:")
+		fmt.Fprintln(c.stderr, "  tarsc --go_out=./output message.tars")
+		fmt.Fprintln(c.stderr, "  tarsc -o go:./output message.tars")
+		fmt.Fprintln(c.stderr)
+		fmt.Fprintln(c.stderr, "运行 'tarsc --list-langs' 查看支持的语言列表")
+		return 1
+	}
+
+	// Validate each requested output language resolves either to a built-in generator or a plugin.
+	resolvedPluginPaths := make(map[string]string)
+	for _, out := range opts.outputs {
+		if _, ok := c.genByName[out.lang]; ok {
+			continue
+		}
+		pluginPath, lookErr := LookupPlugin(out.lang, opts.plugins)
+		if lookErr != nil {
+			suggestion := c.suggestLanguage(out.lang)
+			msg := fmt.Sprintf("不支持的语言或未找到插件: '%s'", out.lang)
+			if suggestion != "" {
+				msg += fmt.Sprintf("\n  您是否想使用: %s?", suggestion)
+			}
+			msg += "\n  运行 'tarsc --list-langs' 查看内置语言，或安装 tarsc-gen-" + out.lang + " / 使用 --plugin=" + out.lang + "=<path>"
+			c.printError("%s", msg)
+			return 1
+		}
+		resolvedPluginPaths[out.lang] = pluginPath
+	}
+
+	// Load inputs either from --descriptor_set_in or via DiskSourceTree + Importer.
+	collector := parser.NewListErrorCollector()
+	var pool *DescriptorPool
+	var primaryFiles []*FileDescriptor
+	var loadErr error
+
+	if len(opts.descriptorSetIn) > 0 {
+		pool, primaryFiles, loadErr = c.loadFromDescriptorSets(opts.descriptorSetIn, opts.inputFiles, collector)
+	} else {
+		pool, primaryFiles, loadErr = c.loadFromSourceFiles(opts.inputFiles, opts.includePaths, collector)
+	}
+
+	// Print warnings to stderr.
+	for _, w := range collector.Warnings() {
+		c.printWarning("%s", w.String())
+	}
+
+	if loadErr != nil {
+		c.printError("%v", loadErr)
+		return 1
+	}
+	if err := collector.ErrWithFatalWarnings(opts.fatalWarnings); err != nil {
+		c.printError("%v", err)
+		return 1
+	}
+
+	if opts.verbose {
+		c.printInfo("Tars IDL Compiler v%s", c.version)
+		c.printInfo("输入文件: %d 个", len(primaryFiles))
+		if len(opts.outputs) > 0 {
+			c.printInfo("目标输出: %d 项", len(opts.outputs))
+		}
+		fmt.Fprintln(c.stdout)
+	}
+
+	// Handle --print_free_tags
+	if opts.printFreeTags {
+		fmt.Fprint(c.stdout, FormatFreeTags(primaryFiles))
+	}
+
+	// Handle --descriptor_set_out
+	if opts.descriptorSetOut != "" {
+		ds := pool.BuildFileDescriptorSet(primaryFiles, opts.includeImports, opts.includeSourceInfo)
+		if err := WriteDescriptorSetFile(opts.descriptorSetOut, ds); err != nil {
+			c.printError("写入 FileDescriptorSet 失败: %v", err)
+			return 1
+		}
+		if opts.verbose {
+			c.printGenerated("  → DescriptorSet: %s (%d files)", opts.descriptorSetOut, len(ds.Files))
+		}
+	}
+
+	// Execute all built-in generators and external plugins into GeneratorContexts keyed by output target.
+	// Sharing a GeneratorContext per target allows later generators/plugins to use insertion points
+	// targeting files emitted by earlier generators into the same directory/archive.
+	contextsByTarget := make(map[string]*GeneratorContext)
+	var targetOrder []string
+	getContext := func(target string) *GeneratorContext {
+		key := filepath.Clean(target)
+		if ctx, ok := contextsByTarget[key]; ok {
+			return ctx
+		}
+		ctx := NewGeneratorContext(opts.allowPathEscape)
+		contextsByTarget[key] = ctx
+		targetOrder = append(targetOrder, target)
+		return ctx
+	}
+
+	var allGeneratedOutputs []string
+
+	for _, out := range opts.outputs {
+		ctx := getContext(out.target)
+		rawParam := c.combinedParam(out.lang, out.opts, opts.langOpts)
+		parsedOpts := ParseGeneratorOptions(rawParam)
+
+		if gen, ok := c.genByName[out.lang]; ok {
+			beforeCount := ctx.FileCount()
+			for _, fd := range primaryFiles {
+				baseName := strings.TrimSuffix(filepath.Base(fd.Name), filepath.Ext(fd.Name))
+				if opts.verbose {
+					st := collectDocStats(fd.Document)
+					c.printStep("处理文件: %s", fd.Name)
+					c.printDetail("发现: %d 个 struct, %d 个 enum, %d 个 const, %d 个 interface",
+						st.structs, st.enums, st.consts, st.interfaces)
+				}
+				req := &GenerateRequest{
+					FileName:  fd.Name,
+					BaseName:  baseName,
+					Document:  fd.Document,
+					File:      fd,
+					Pool:      pool,
+					Parameter: rawParam,
+					Options:   parsedOpts,
+				}
+				if err := gen.Generate(req, ctx); err != nil {
+					c.printError("生成 %s 代码失败 (%s): %v", gen.Name(), fd.Name, err)
+					return 1
+				}
+			}
+			added := ctx.FileCount() - beforeCount
+			if added <= 0 {
+				added = ctx.FileCount()
+			}
+			absTarget, _ := filepath.Abs(out.target)
+			c.printGenerated("  → %s: %s (%d 个文件)", gen.Name(), absTarget, added)
+		} else {
+			pluginPath := resolvedPluginPaths[out.lang]
+			ds := pool.BuildFileDescriptorSet(primaryFiles, true, true)
+			fileNames := make([]string, 0, len(primaryFiles))
+			for _, fd := range primaryFiles {
+				fileNames = append(fileNames, fd.Name)
+			}
+			pluginReq := &CodeGeneratorRequest{
+				FileToGenerate:  fileNames,
+				Parameter:       rawParam,
+				TarsFile:        ds.Files,
+				CompilerVersion: ParseCompilerVersion(c.version),
+			}
+			resp, err := RunPlugin(pluginPath, pluginReq)
+			if err != nil {
+				c.printError("执行插件 %s 失败: %v", out.lang, err)
+				return 1
+			}
+			if err := ApplyPluginResponse(ctx, resp); err != nil {
+				c.printError("应用插件 %s 输出失败: %v", out.lang, err)
+				return 1
+			}
+			absTarget, _ := filepath.Abs(out.target)
+			c.printGenerated("  → plugin:%s: %s (%d 个文件)", out.lang, absTarget, len(resp.File))
+		}
+	}
+
+	// Atomically flush all GeneratorContexts to disk / .zip / .jar.
+	totalGenerated := 0
+	for _, target := range targetOrder {
+		ctx := contextsByTarget[filepath.Clean(target)]
+		if err := ctx.Flush(target); err != nil {
+			c.printError("写入输出 %q 失败: %v", target, err)
+			return 1
+		}
+		totalGenerated += ctx.FileCount()
+		lower := strings.ToLower(target)
+		if strings.HasSuffix(lower, ".zip") || strings.HasSuffix(lower, ".jar") {
+			allGeneratedOutputs = append(allGeneratedOutputs, target)
+		} else {
+			for _, rel := range ctx.FileList() {
+				allGeneratedOutputs = append(allGeneratedOutputs, filepath.Join(target, filepath.FromSlash(rel)))
+			}
+		}
+	}
+
+	// Write --dependency_out Makefile dependency file if requested.
+	if opts.dependencyOut != "" {
+		if err := writeDependencyFile(opts.dependencyOut, allGeneratedOutputs, primaryFiles); err != nil {
+			c.printError("写入依赖文件 %q 失败: %v", opts.dependencyOut, err)
+			return 1
+		}
+	}
+
+	if len(opts.outputs) > 0 {
+		fmt.Fprintln(c.stdout)
+		c.printSuccess("代码生成完成!")
+		c.printSuccess("  处理文件: %d 个", len(primaryFiles))
+		c.printSuccess("  生成文件: %d 个", totalGenerated)
+	}
+	return 0
+}
+
+func (c *CommandLineInterface) loadFromSourceFiles(
+	inputFiles []string,
+	rawIncludes []string,
+	collector *parser.ListErrorCollector,
+) (*DescriptorPool, []*FileDescriptor, error) {
+	tree := parser.NewDiskSourceTree()
+	seenDir := make(map[string]bool)
+
+	addRoot := func(virtualPrefix, diskDir string) {
+		diskDir = strings.TrimSpace(diskDir)
+		if diskDir == "" {
+			return
+		}
+		key := virtualPrefix + "=" + filepath.Clean(diskDir)
+		if seenDir[key] {
+			return
+		}
+		seenDir[key] = true
+		tree.MapPath(virtualPrefix, diskDir)
+	}
+
+	// Map explicit -I / --tars_path / --proto_path entries first.
+	for _, raw := range rawIncludes {
+		for _, part := range strings.Split(raw, ";") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			// Support protoc-style virtual=disk mapping if '=' is present.
+			if eq := strings.IndexByte(part, '='); eq > 0 && eq < len(part)-1 {
+				addRoot(part[:eq], part[eq+1:])
+			} else {
+				addRoot("", part)
+			}
+		}
+	}
+
+	// Also map each input file's directory so sibling #includes resolve smoothly.
+	for _, inputFile := range inputFiles {
+		if _, err := os.Stat(inputFile); os.IsNotExist(err) {
+			return nil, nil, fmt.Errorf("文件不存在: %s", inputFile)
+		}
+		ext := strings.ToLower(filepath.Ext(inputFile))
+		if ext != ".tars" {
+			collector.AddWarning(inputFile, 0, 0, fmt.Sprintf("file %q does not have .tars extension", inputFile))
+		}
+		addRoot("", filepath.Dir(inputFile))
+	}
+
+	im := NewImporter(tree, collector)
+	return im.Import(inputFiles...)
+}
+
+func (c *CommandLineInterface) loadFromDescriptorSets(
+	dsPaths []string,
+	requestedFiles []string,
+	collector *parser.ListErrorCollector,
+) (*DescriptorPool, []*FileDescriptor, error) {
+	merged := &FileDescriptorSet{FormatVersion: DescriptorSetFormatVersion}
+	seenName := make(map[string]bool)
+
+	for _, rawPath := range dsPaths {
+		for _, p := range strings.Split(rawPath, string(os.PathListSeparator)) {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
+			}
+			ds, err := ReadDescriptorSetFile(p)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, f := range ds.Files {
+				if f != nil && !seenName[f.Name] {
+					seenName[f.Name] = true
+					merged.Files = append(merged.Files, f)
+				}
+			}
+		}
+	}
+
+	pool, allFDs, err := LoadFromDescriptorSet(merged, collector)
+	if err != nil {
+		return pool, allFDs, err
+	}
+
+	if len(requestedFiles) == 0 {
+		return pool, allFDs, nil
+	}
+
+	var selected []*FileDescriptor
+	for _, reqName := range requestedFiles {
+		fd := pool.FindFile(reqName)
+		if fd == nil {
+			// Fallback: match by basename
+			reqBase := path.Base(strings.ReplaceAll(reqName, "\\", "/"))
+			for _, cand := range allFDs {
+				if path.Base(strings.ReplaceAll(cand.Name, "\\", "/")) == reqBase {
+					fd = cand
+					break
+				}
+			}
+		}
+		if fd == nil {
+			return pool, nil, fmt.Errorf("file %q not found in --descriptor_set_in", reqName)
+		}
+		selected = append(selected, fd)
+	}
+	return pool, selected, nil
+}
+
+func (c *CommandLineInterface) applyLegacyJavaFlags(opts *parsedCLIOptions) {
+	if opts.legacyJavaPrefix != "" {
+		opts.langOpts["java"] = append(opts.langOpts["java"], "package_prefix="+opts.legacyJavaPrefix)
+	}
+	if opts.legacyJavaPackage != "" {
+		opts.langOpts["java"] = append(opts.langOpts["java"], "package="+opts.legacyJavaPackage)
+	}
+	if opts.legacyJavaServant {
+		opts.langOpts["java"] = append(opts.langOpts["java"], "mode=servant")
+	} else if opts.legacyJavaMode != "" {
+		opts.langOpts["java"] = append(opts.langOpts["java"], "mode="+opts.legacyJavaMode)
+	}
+}
+
+func (c *CommandLineInterface) combinedParam(lang, inlineOpts string, langOpts map[string][]string) string {
+	var parts []string
+	if strings.TrimSpace(inlineOpts) != "" {
+		parts = append(parts, strings.TrimSpace(inlineOpts))
+	}
+	for _, opt := range langOpts[lang] {
+		if strings.TrimSpace(opt) != "" {
+			parts = append(parts, strings.TrimSpace(opt))
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func (c *CommandLineInterface) parseArgs(args []string) (*parsedCLIOptions, error) {
+	opts := &parsedCLIOptions{
+		langOpts: make(map[string][]string),
+		plugins:  make(map[string]string),
+	}
+
+	nextVal := func(i int, flagName string) (string, int, error) {
+		if i+1 >= len(args) {
+			return "", i, fmt.Errorf("选项 %s 缺少参数值", flagName)
+		}
+		return args[i+1], i + 1, nil
+	}
+
+	stopFlags := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if stopFlags {
+			opts.inputFiles = append(opts.inputFiles, arg)
+			continue
+		}
+		if arg == "--" {
+			stopFlags = true
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			opts.inputFiles = append(opts.inputFiles, arg)
+			continue
+		}
+
+		// Handle short flags: -I<path>, -o <val>, -v, -h
+		if !strings.HasPrefix(arg, "--") {
+			switch {
+			case arg == "-h" || arg == "-help":
+				opts.showHelp = true
+			case arg == "-v":
+				opts.verbose = true
+			case arg == "-version":
+				opts.showVersion = true
+			case arg == "-list-langs":
+				opts.showLangs = true
+			case arg == "-no-color":
+				opts.noColor = true
+			case arg == "-java-servant":
+				opts.legacyJavaServant = true
+			case strings.HasPrefix(arg, "-java-package-prefix="):
+				opts.legacyJavaPrefix = strings.TrimPrefix(arg, "-java-package-prefix=")
+			case arg == "-java-package-prefix":
+				v, ni, err := nextVal(i, arg)
+				if err != nil {
+					return nil, err
+				}
+				opts.legacyJavaPrefix, i = v, ni
+			case strings.HasPrefix(arg, "-java-package="):
+				opts.legacyJavaPackage = strings.TrimPrefix(arg, "-java-package=")
+			case arg == "-java-package":
+				v, ni, err := nextVal(i, arg)
+				if err != nil {
+					return nil, err
+				}
+				opts.legacyJavaPackage, i = v, ni
+			case strings.HasPrefix(arg, "-java-mode="):
+				opts.legacyJavaMode = strings.TrimPrefix(arg, "-java-mode=")
+			case arg == "-java-mode":
+				v, ni, err := nextVal(i, arg)
+				if err != nil {
+					return nil, err
+				}
+				opts.legacyJavaMode, i = v, ni
+			case arg == "-o" || arg == "-out":
+				v, ni, err := nextVal(i, arg)
+				if err != nil {
+					return nil, err
+				}
+				i = ni
+				d, err := c.parseLegacyOutputSpec(v)
+				if err != nil {
+					return nil, err
+				}
+				opts.outputs = append(opts.outputs, d)
+			case strings.HasPrefix(arg, "-o="):
+				d, err := c.parseLegacyOutputSpec(strings.TrimPrefix(arg, "-o="))
+				if err != nil {
+					return nil, err
+				}
+				opts.outputs = append(opts.outputs, d)
+			case strings.HasPrefix(arg, "-out="):
+				d, err := c.parseLegacyOutputSpec(strings.TrimPrefix(arg, "-out="))
+				if err != nil {
+					return nil, err
+				}
+				opts.outputs = append(opts.outputs, d)
+			case arg == "-I":
+				v, ni, err := nextVal(i, arg)
+				if err != nil {
+					return nil, err
+				}
+				opts.includePaths = append(opts.includePaths, v)
+				i = ni
+			case strings.HasPrefix(arg, "-I="):
+				opts.includePaths = append(opts.includePaths, strings.TrimPrefix(arg, "-I="))
+			case strings.HasPrefix(arg, "-I"):
+				opts.includePaths = append(opts.includePaths, strings.TrimPrefix(arg, "-I"))
+			default:
+				return nil, fmt.Errorf("未知选项: %s", arg)
+			}
+			continue
+		}
+
+		// Long flags (--...)
+		name := arg[2:]
+		hasEq := false
+		val := ""
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			val = name[eq+1:]
+			name = name[:eq]
+			hasEq = true
+		}
+
+		getVal := func() (string, error) {
+			if hasEq {
+				return val, nil
+			}
+			v, ni, err := nextVal(i, "--"+name)
+			if err != nil {
+				return "", err
+			}
+			i = ni
+			return v, nil
+		}
+
+		switch name {
+		case "help":
+			opts.showHelp = true
+		case "version":
+			opts.showVersion = true
+		case "list-langs":
+			opts.showLangs = true
+		case "verbose":
+			opts.verbose = true
+		case "no-color":
+			opts.noColor = true
+		case "include_imports":
+			opts.includeImports = true
+		case "include_source_info":
+			opts.includeSourceInfo = true
+		case "fatal_warnings":
+			opts.fatalWarnings = true
+		case "print_free_tags", "print_free_field_numbers":
+			opts.printFreeTags = true
+		case "unsafe_allow_out_dir_escape":
+			opts.allowPathEscape = true
+		case "java-servant":
+			opts.legacyJavaServant = true
+		case "java-package-prefix":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.legacyJavaPrefix = v
+		case "java-package":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.legacyJavaPackage = v
+		case "java-mode":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.legacyJavaMode = v
+		case "out":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			d, err := c.parseLegacyOutputSpec(v)
+			if err != nil {
+				return nil, err
+			}
+			opts.outputs = append(opts.outputs, d)
+		case "tars_path", "proto_path":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.includePaths = append(opts.includePaths, v)
+		case "plugin":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			pName, pPath, err := ParsePluginFlag(v)
+			if err != nil {
+				return nil, err
+			}
+			opts.plugins[pName] = pPath
+		case "descriptor_set_out":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.descriptorSetOut = v
+		case "descriptor_set_in":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.descriptorSetIn = append(opts.descriptorSetIn, v)
+		case "dependency_out":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			opts.dependencyOut = v
+		default:
+			if strings.HasSuffix(name, "_out") && len(name) > len("_out") {
+				rawLang := strings.TrimSuffix(name, "_out")
+				v, err := getVal()
+				if err != nil {
+					return nil, err
+				}
+				lang := c.canonicalLang(rawLang)
+				inlineOpts, target := splitProtocOutValue(v)
+				if target == "" {
+					return nil, fmt.Errorf("输出目录不能为空: --%s=%s", name, v)
+				}
+				opts.outputs = append(opts.outputs, outputDirective{
+					lang:   lang,
+					opts:   inlineOpts,
+					target: target,
+				})
+				continue
+			}
+			if strings.HasSuffix(name, "_opt") && len(name) > len("_opt") {
+				rawLang := strings.TrimSuffix(name, "_opt")
+				v, err := getVal()
+				if err != nil {
+					return nil, err
+				}
+				lang := c.canonicalLang(rawLang)
+				opts.langOpts[lang] = append(opts.langOpts[lang], v)
+				continue
+			}
+			return nil, fmt.Errorf("未知选项: --%s", name)
+		}
+	}
+
+	return opts, nil
+}
+
+// parseLegacyOutputSpec parses `-o <lang>[:opts]:<dir>` or `--out=<lang>[:opts]:<dir>`.
+func (c *CommandLineInterface) parseLegacyOutputSpec(spec string) (outputDirective, error) {
+	parts := strings.SplitN(spec, ":", 2)
+	if len(parts) != 2 {
+		return outputDirective{}, fmt.Errorf("输出格式错误: '%s'\n  正确格式: <语言>[:选项]:<目录>\n  例如: go:./output 或 java:mode=servant:./gen/java", spec)
+	}
+	rawLang := strings.TrimSpace(parts[0])
+	rest := strings.TrimSpace(parts[1])
+	if rawLang == "" {
+		return outputDirective{}, fmt.Errorf("语言名称不能为空: '%s'", spec)
+	}
+	if rest == "" {
+		return outputDirective{}, fmt.Errorf("输出目录不能为空: '%s'\n  例如: %s:./output", spec, rawLang)
+	}
+
+	inlineOpts, target := splitProtocOutValue(rest)
+	if target == "" {
+		return outputDirective{}, fmt.Errorf("输出目录不能为空: '%s'", spec)
+	}
+	return outputDirective{
+		lang:   c.canonicalLang(rawLang),
+		opts:   inlineOpts,
+		target: target,
+	}, nil
+}
+
+// splitProtocOutValue splits `[opts:]target` cleanly while avoiding splitting Windows drive prefixes like `C:\out`.
+func splitProtocOutValue(val string) (opts string, target string) {
+	val = strings.TrimSpace(val)
+	colon := strings.IndexByte(val, ':')
+	if colon < 0 {
+		return "", val
+	}
+	// Preserve Windows drive path like C:\dir or C:/dir
+	if colon == 1 && isASCIIAlpha(val[0]) && len(val) > 2 && (val[2] == '\\' || val[2] == '/') {
+		return "", val
+	}
+	return strings.TrimSpace(val[:colon]), strings.TrimSpace(val[colon+1:])
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// ExpandArgFiles expands `@<filename>` response files recursively with cycle detection,
+// mirroring `protoc @argfile`.
+func ExpandArgFiles(args []string) ([]string, error) {
+	return expandArgFilesRec(args, nil)
+}
+
+func expandArgFilesRec(args []string, active []string) ([]string, error) {
+	var out []string
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "@") || len(arg) == 1 {
+			out = append(out, arg)
+			continue
+		}
+		filePath := arg[1:]
+		absPath, err := filepath.Abs(filePath)
+		if err != nil {
+			absPath = filepath.Clean(filePath)
+		}
+		for _, prev := range active {
+			if prev == absPath {
+				return nil, fmt.Errorf("circular @argfile reference: %s", filePath)
+			}
+		}
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read response file %q: %w", filePath, err)
+		}
+
+		var fileArgs []string
+		for _, rawLine := range strings.Split(string(data), "\n") {
+			line := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
+			if line == "" {
+				continue
+			}
+			tokens, err := splitArgLine(line)
+			if err != nil {
+				return nil, fmt.Errorf("parse response file %q: %w", filePath, err)
+			}
+			fileArgs = append(fileArgs, tokens...)
+		}
+
+		nested, err := expandArgFilesRec(fileArgs, append(active, absPath))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, nested...)
+	}
+	return out, nil
+}
+
+// splitArgLine splits one response-file line into arguments respecting single/double quotes.
+func splitArgLine(line string) ([]string, error) {
+	var args []string
+	var cur strings.Builder
+	inSingle := false
+	inDouble := false
+	hasToken := false
+
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		switch {
+		case inSingle:
+			if ch == '\'' {
+				inSingle = false
+			} else {
+				cur.WriteByte(ch)
+			}
+		case inDouble:
+			if ch == '"' {
+				inDouble = false
+			} else if ch == '\\' && i+1 < len(line) && (line[i+1] == '"' || line[i+1] == '\\') {
+				i++
+				cur.WriteByte(line[i])
+			} else {
+				cur.WriteByte(ch)
+			}
+		default:
+			switch ch {
+			case '\'':
+				inSingle = true
+				hasToken = true
+			case '"':
+				inDouble = true
+				hasToken = true
+			case ' ', '\t':
+				if hasToken {
+					args = append(args, cur.String())
+					cur.Reset()
+					hasToken = false
+				}
+			default:
+				cur.WriteByte(ch)
+				hasToken = true
+			}
+		}
+	}
+	if inSingle || inDouble {
+		return nil, fmt.Errorf("unterminated quote in line %q", line)
+	}
+	if hasToken {
+		args = append(args, cur.String())
+	}
+	return args, nil
+}
+
+func writeDependencyFile(depFile string, outputs []string, primaries []*FileDescriptor) error {
+	target := "tarsc.out"
+	if len(outputs) > 0 {
+		target = outputs[0]
+	} else if len(primaries) > 0 {
+		target = primaries[0].Name
+	}
+
+	seen := make(map[string]bool)
+	var deps []string
+	addDep := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		deps = append(deps, p)
+	}
+
+	for _, fd := range primaries {
+		if fd.DiskPath != "" {
+			addDep(fd.DiskPath)
+		} else {
+			addDep(fd.Name)
+		}
+		for _, dep := range fd.TransitiveDeps {
+			if dep.DiskPath != "" {
+				addDep(dep.DiskPath)
+			} else {
+				addDep(dep.Name)
+			}
+		}
+	}
+
+	escapeMake := func(s string) string {
+		s = strings.ReplaceAll(s, " ", `\ `)
+		s = strings.ReplaceAll(s, "#", `\#`)
+		return s
+	}
+
+	var sb strings.Builder
+	sb.WriteString(escapeMake(target))
+	sb.WriteString(":")
+	for _, d := range deps {
+		sb.WriteString(" \\\n  ")
+		sb.WriteString(escapeMake(d))
+	}
+	sb.WriteString("\n")
+	return atomicWriteFile(depFile, []byte(sb.String()), 0644)
+}
+
+type docStats struct {
+	structs    int
+	enums      int
+	consts     int
+	interfaces int
+}
+
+func collectDocStats(doc *ast.Document) docStats {
+	var st docStats
+	if doc == nil {
+		return st
+	}
+	for _, ns := range doc.Namespaces {
+		st.structs += len(ns.Structs)
+		st.enums += len(ns.Enums)
+		st.consts += len(ns.Consts)
+		st.interfaces += len(ns.Interfaces)
+	}
+	return st
+}
+
+func (c *CommandLineInterface) suggestLanguage(input string) string {
+	input = strings.ToLower(strings.TrimSpace(input))
+	corrections := map[string]string{
+		"golang":      "go",
+		"javascript":  "node",
+		"js":          "node",
+		"c#":          "csharp",
+		"c++":         "cpp",
+		"objective-c": "objc",
+		"objectivec":  "objc",
+		"py":          "python",
+		"ts":          "typescript",
+		"kt":          "kotlin",
+	}
+	if suggestion, ok := corrections[input]; ok {
+		if _, registered := c.genByName[suggestion]; registered {
+			return suggestion
+		}
+	}
+	for _, g := range c.generators {
+		name := strings.ToLower(g.Name())
+		if strings.Contains(name, input) || strings.Contains(input, name) {
+			return name
+		}
+		for _, alias := range g.Aliases() {
+			a := strings.ToLower(alias)
+			if strings.Contains(a, input) || strings.Contains(input, a) {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+func (c *CommandLineInterface) printUsage() {
+	w := c.stderr
+	fmt.Fprintf(w, "%s%starsc%s - Tars IDL 编译器 (protoc 架构)\n", c.colorBold, c.colorCyan, c.colorReset)
+	fmt.Fprintf(w, "将 Tars IDL 文件编译为多种编程语言代码、FileDescriptorSet 或通过外部插件扩展\n\n")
+
+	fmt.Fprintf(w, "%s用法:%s\n", c.colorBold, c.colorReset)
+	fmt.Fprintf(w, "  tarsc [选项] [@argfile] <tars文件>...\n\n")
+
+	fmt.Fprintf(w, "%s选项:%s\n", c.colorBold, c.colorReset)
+	fmt.Fprintf(w, "  --<lang>_out=[opts:]<dir|.zip|.jar>  protoc 风格输出指定语言代码到目录或 zip/jar 归档\n")
+	fmt.Fprintf(w, "  --<lang>_opt=<k=v,...>               为指定语言追加选项 (可多次使用)\n")
+	fmt.Fprintf(w, "  -o <lang>[:opts]:<dir>               经典风格指定输出语言和目录 (可多次使用)\n")
+	fmt.Fprintf(w, "  --out=<lang>[:opts]:<dir>            同 -o\n")
+	fmt.Fprintf(w, "  -I <path>, --tars_path=<path>        指定 include 搜索路径 (支持多次使用、; 分隔或 virtual=disk)\n")
+	fmt.Fprintf(w, "  --plugin=[name=]<path>               指定外部插件路径 (否则自动搜索 PATH 中 tarsc-gen-<name>)\n")
+	fmt.Fprintf(w, "  --descriptor_set_out=<file>          导出 JSON 格式 FileDescriptorSet\n")
+	fmt.Fprintf(w, "  --descriptor_set_in=<file>           从 FileDescriptorSet 输入生成代码\n")
+	fmt.Fprintf(w, "  --include_imports                    在 descriptor_set_out 中包含传递 #include 文件\n")
+	fmt.Fprintf(w, "  --include_source_info                在 descriptor_set_out 中保留源码位置与注释\n")
+	fmt.Fprintf(w, "  --dependency_out=<file>              输出 Makefile 格式依赖文件\n")
+	fmt.Fprintf(w, "  --fatal_warnings                     将警告视为错误\n")
+	fmt.Fprintf(w, "  --print_free_tags                    打印所有 struct 未使用的字段 tag 范围\n")
+	fmt.Fprintf(w, "  --unsafe_allow_out_dir_escape        允许生成路径超出输出目录 (默认拒绝 '..' 和绝对路径)\n")
+	fmt.Fprintf(w, "  --java-package-prefix=<p>            Java 包名前缀 (映射为 --java_opt=package_prefix=<p>)\n")
+	fmt.Fprintf(w, "  --java-package=<pkg>                 Java 精确包名覆盖 (映射为 --java_opt=package=<pkg>)\n")
+	fmt.Fprintf(w, "  --java-mode=<mode>                   Java 模式: all | servant | client\n")
+	fmt.Fprintf(w, "  --java-servant                       等同于 --java-mode=servant\n")
+	fmt.Fprintf(w, "  @<argfile>                           从响应文件读取命令行参数\n")
+	fmt.Fprintf(w, "  -v, --verbose                        显示详细处理信息\n")
+	fmt.Fprintf(w, "  --no-color                           禁用彩色输出\n")
+	fmt.Fprintf(w, "  --list-langs                         显示支持的内置语言列表\n")
+	fmt.Fprintf(w, "  --version                            显示版本信息\n")
+	fmt.Fprintf(w, "  --help, -h                           显示此帮助信息\n\n")
+
+	fmt.Fprintf(w, "%s内置语言:%s\n", c.colorBold, c.colorReset)
+	for _, g := range c.generators {
+		aliases := ""
+		if len(g.Aliases()) > 0 {
+			aliases = fmt.Sprintf(" (别名: %s)", strings.Join(g.Aliases(), ", "))
+		}
+		fmt.Fprintf(w, "  %-12s %s%s\n", g.Name(), g.Description(), aliases)
+	}
+	fmt.Fprintln(w)
+
+	fmt.Fprintf(w, "%s示例:%s\n", c.colorBold, c.colorReset)
+	fmt.Fprintf(w, "  tarsc --go_out=./gen/go --go_opt=module=example.com/gen message.tars\n")
+	fmt.Fprintf(w, "  tarsc --java_out=package_prefix=com.example.,mode=all:./gen/java.jar message.tars\n")
+	fmt.Fprintf(w, "  tarsc -o go:./gen/go -o cpp:./gen/cpp -I ./includes message.tars\n")
+	fmt.Fprintf(w, "  tarsc --descriptor_set_out=schema.json --include_imports --include_source_info message.tars\n")
+}
+
+func (c *CommandLineInterface) printVersion() {
+	fmt.Fprintf(c.stdout, "%s%starsc%s - Tars IDL Compiler\n", c.colorBold, c.colorCyan, c.colorReset)
+	fmt.Fprintf(c.stdout, "版本: %s\n", c.version)
+	fmt.Fprintf(c.stdout, "构建: %s\n", c.buildDate)
+	fmt.Fprintf(c.stdout, "内置语言: %d 种\n\n", len(c.generators))
+	fmt.Fprintln(c.stdout, "Copyright (C) 2016 THL A29 Limited, a Tencent company.")
+	fmt.Fprintln(c.stdout, "Licensed under the BSD 3-Clause License")
+}
+
+func (c *CommandLineInterface) printLanguages() {
+	fmt.Fprintf(c.stdout, "%s%s支持的语言列表:%s\n\n", c.colorBold, c.colorCyan, c.colorReset)
+	maxName := 0
+	for _, g := range c.generators {
+		if len(g.Name()) > maxName {
+			maxName = len(g.Name())
+		}
+	}
+	if maxName < 8 {
+		maxName = 8
+	}
+	fmt.Fprintf(c.stdout, "  %-*s  %-10s  %s\n", maxName, "语言", "扩展名", "说明")
+	fmt.Fprintf(c.stdout, "  %s\n", strings.Repeat("-", 64))
+	for _, g := range c.generators {
+		aliases := ""
+		if len(g.Aliases()) > 0 {
+			aliases = fmt.Sprintf(" (别名: %s)", strings.Join(g.Aliases(), ", "))
+		}
+		fmt.Fprintf(c.stdout, "  %-*s  %-10s  %s%s\n", maxName, g.Name(), g.FileExt(), g.Description(), aliases)
+	}
+	fmt.Fprintln(c.stdout)
+	fmt.Fprintln(c.stdout, "支持 protoc 风格 (--<lang>_out=[opts:]<dir>) 与经典风格 (-o <lang>:<dir>)，并支持外部插件 tarsc-gen-<name>。")
+}
+
+// RegisteredLanguages returns the sorted list of canonical built-in generator names.
+func (c *CommandLineInterface) RegisteredLanguages() []string {
+	names := make([]string, 0, len(c.generators))
+	for _, g := range c.generators {
+		names = append(names, g.Name())
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (c *CommandLineInterface) disableColors() {
+	c.colorReset = ""
+	c.colorRed = ""
+	c.colorGreen = ""
+	c.colorYellow = ""
+	c.colorBlue = ""
+	c.colorCyan = ""
+	c.colorBold = ""
+}
+
+func (c *CommandLineInterface) printError(format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(c.stderr, "%s%s✗ 错误:%s %s\n", c.colorBold, c.colorRed, c.colorReset, msg)
+}
+
+func (c *CommandLineInterface) printWarning(format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(c.stderr, "%s⚠ 警告:%s %s\n", c.colorYellow, c.colorReset, msg)
+}
+
+func (c *CommandLineInterface) printSuccess(format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(c.stdout, "%s✓%s %s\n", c.colorGreen, c.colorReset, msg)
+}
+
+func (c *CommandLineInterface) printInfo(format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(c.stdout, "%sℹ%s %s\n", c.colorBlue, c.colorReset, msg)
+}
+
+func (c *CommandLineInterface) printStep(format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(c.stdout, "%s▶%s %s\n", c.colorCyan, c.colorReset, msg)
+}
+
+func (c *CommandLineInterface) printDetail(format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(c.stdout, "  %s\n", msg)
+}
+
+func (c *CommandLineInterface) printGenerated(format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(c.stdout, "%s%s\n", c.colorGreen, c.colorReset+msg)
+}

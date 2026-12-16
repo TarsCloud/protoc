@@ -1,0 +1,42 @@
+name: Verify public tarsc installs
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  apt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install from the signed public APT repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sudo sh scripts/install-apt.sh
+          test "$(dpkg-query -W -f='${Version}' tarsc)" = "${tag#v}"
+          tarsc --version | grep -F "${tag#v}"
+  brew:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - name: Install and test the published tap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_ANALYTICS: '1'
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          brew tap tarscloud/tap
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p tarsc.rb
+          cmp tarsc.rb "$(brew --repo tarscloud/tap)/Formula/tarsc.rb"
+          brew trust --formula tarscloud/tap/tarsc
+          brew install tarscloud/tap/tarsc
+          brew test tarscloud/tap/tarsc
+          tarsc --version | grep -F "${tag#v}"

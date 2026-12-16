@@ -40,7 +40,8 @@ module DemoApp
 	interface DemoService
 	{
 		int echo(Payload req, out Payload rsp);
-		void notify(int seq);
+		void notify(routekey int seq);
+        void routed(routekey string keyValue);
 	};
 };
 `
@@ -84,6 +85,12 @@ module DemoApp
 		`class DemoService : public tars::Servant`,
 		`int onDispatch(tars::TarsCurrentPtr _current, vector<char> &_sResponseBuffer)`,
 		`UniAttribute<tars::BufferWriterVector, tars::BufferReader> _tarsAttr_;`,
+	}
+	for _, value := range []string{"keyValue", "tars::TC_Common::tostr(seq)"} {
+		stmt := "_mStatus[tars::ServantProxy::STATUS_GRID_KEY] = " + value + ";"
+		if n := strings.Count(code, stmt); n != 4 {
+			t.Errorf("expected route key on synchronous, async, promise and coroutine paths, got %d copies of %s", n, stmt)
+		}
 	}
 	for _, want := range mustContain {
 		if !strings.Contains(code, want) {

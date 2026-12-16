@@ -714,6 +714,21 @@ func isVoidCpp(t ast.Type) bool {
 	return ok && bt.Kind == ast.KindVoid
 }
 
+// The server matches tars.setdyeing against STATUS_GRID_KEY on every proxy path.
+func emitProxyStatus(sb *strings.Builder, op *ast.Operation) {
+	sb.WriteString("            std::map<string, string> _mStatus;\n")
+	for _, p := range op.Params {
+		if !p.IsRouteKey {
+			continue
+		}
+		value := p.Name
+		if b, ok := p.Type.(*ast.BuiltinType); !ok || b.Kind != ast.KindString {
+			value = "tars::TC_Common::tostr(" + value + ")"
+		}
+		fmt.Fprintf(sb, "            _mStatus[tars::ServantProxy::STATUS_GRID_KEY] = %s;\n", value)
+	}
+}
+
 func (g *Generator) generateProxyMethod(op *ast.Operation, nsName string) string {
 	var sb strings.Builder
 
@@ -736,7 +751,7 @@ func (g *Generator) generateProxyMethod(op *ast.Operation, nsName string) string
 	for i, p := range op.Params {
 		g.emitCppWriteParam(&sb, "            ", p.Name, p.Type, i+1, nsName)
 	}
-	sb.WriteString("            std::map<string, string> _mStatus;\n")
+	emitProxyStatus(&sb, op)
 	sb.WriteString(fmt.Sprintf("            shared_ptr<tars::ResponsePacket> rep = tars_invoke(tars::TARSNORMAL, %q, _os, context, _mStatus);\n", op.Name))
 	sb.WriteString("            if (pResponseContext)\n")
 	sb.WriteString("            {\n")
@@ -820,7 +835,7 @@ func (g *Generator) generateProxyAsyncMethod(op *ast.Operation, nsName, iface, k
 		}
 		g.emitCppWriteParam(&sb, "            ", p.Name, p.Type, i+1, nsName)
 	}
-	sb.WriteString("            std::map<string, string> _mStatus;\n")
+	emitProxyStatus(&sb, op)
 	fmt.Fprintf(&sb, "            tars_invoke_async(%s, %q, _os, context, _mStatus, callback%s);\n", mode, op.Name, extra)
 	if kind == "promise_async_" {
 		sb.WriteString("            return _promise.getFuture();\n")

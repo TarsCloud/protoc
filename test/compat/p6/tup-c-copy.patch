@@ -1,0 +1,35 @@
+diff --git a/tup-c/Tars_c.c b/tup-c/Tars_c.c
+index 205153d..ef17b36 100644
+--- a/tup-c/Tars_c.c
++++ b/tup-c/Tars_c.c
+@@ -76,29 +76,9 @@ void JString_del(JString **st)
+ 
+ void JString_copy(char * dest, const char * src, uint32_t len)
+ {
+-	char * pe = dest + len;
+ 	if (dest == NULL || src == NULL || (Int32)len < 0)
+ 		return;
+-	for (; dest != pe; ++dest, ++src)
+-		*dest = *src;
+-	
+-	if (dest < src)
+-        {
+-                for (; dest != pe; ++dest, ++src)
+-                        *dest = *src;
+-        }
+-        else if (dest > src)  //fix bug: dest and src overlapping
+-        {
+-            printf("len[%d]\n", len);
+-            char* pe = (char*)dest + len - 1;
+-            const char* ps = (const char*)src + len - 1;
+-
+-           while(len-- > 0)
+-           {
+-              *pe-- = *ps--;
+-           }
+-
+-        }
++	memmove(dest, src, len);
+ }
+ 
+ Int32 JString_copyChar(JString * s, char * data, uint32_t len)

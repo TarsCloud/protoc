@@ -162,6 +162,9 @@ jobs:
           bash build.sh test-codec --langs=go --go-classic --case=BIN-18
       - name: Run Apple models and check independent legacy tools
         run: |
+          # TarsTup 0ee48ea copies past the destination in JString_copy.
+          # Both legacy and candidate C bindings use this same corrected fixture.
+          git -C tup apply "$PWD/protoc/test/compat/p6/tup-c-copy.patch"
           cmake --build cpp/build --target tars2c tars2cs tars2oc tars2case tarsmerge --parallel 3
           (cd dist && shasum -a 256 -c tarsc-compat.sha256 && tar xzf tarsc-compat.tar.gz)
           cmake -S dist/cpp -B compat-build -DTARS_VERSION=3.0.24 \

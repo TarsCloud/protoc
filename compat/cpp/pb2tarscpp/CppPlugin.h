@@ -32,6 +32,5 @@ private:
     static std::string _GenNamespaceBegin(const std::string& ns);
     static std::string _GenNamespaceEnd(const std::string& ns);
 
-    static std::string _GenResponse(const std::string& filename, const std::string& content);
 };
 

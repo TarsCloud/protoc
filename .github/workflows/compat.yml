@@ -64,6 +64,20 @@ jobs:
           fi
           bash build.sh dist
           (cd dist && sha256sum -c checksums.txt && sha256sum -c tarsc-sdk.sha256 && sha256sum -c tarsc-compat.sha256)
+      - name: Check standalone Protobuf plugin without Tars parser tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libprotoc-dev libprotobuf-dev protobuf-compiler
+          mkdir "$RUNNER_TEMP/pb-test"
+          tar xzf dist/tarsc-compat.tar.gz -C "$RUNNER_TEMP/pb-test"
+          cd "$RUNNER_TEMP/pb-test"
+          cmake -S cpp -B build -DCMAKE_DISABLE_FIND_PACKAGE_BISON=ON -DCMAKE_DISABLE_FIND_PACKAGE_FLEX=ON
+          cmake --build build --parallel 2
+          echo 'syntax="proto3"; package demo; message Msg {} service Echo { rpc Say(Msg) returns (Msg); }' > sample.proto
+          echo 'syntax="proto3"; package other; message Msg {} service Test { rpc Say(Msg) returns (Msg); }' > test.proto
+          protoc --plugin=protoc-gen-tars="$PWD/build/bin/pb2tarscpp" --tars_out=. sample.proto test.proto
+          grep -q EchoPrx sample.tars.h
+          grep -q TestPrx test.tars.h
       - uses: actions/upload-artifact@v4
         with:
           name: tarsc-candidate

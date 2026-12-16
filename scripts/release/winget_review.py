@@ -144,7 +144,18 @@ def issue(version, message=None):
 
 def problems(pr):
     reasons = []
-    for label in sorted({x["name"] for x in pr["labels"]}):
+    labels = {x["name"] for x in pr["labels"]}
+    # The policy bot can remove Needs-CLA after a reply while the check still
+    # explicitly reports an unsigned agreement. A queued check alone is normal.
+    sha = pr.get("head", {}).get("sha", "")
+    if pr["state"] == "open" and "Needs-CLA" not in labels and re.fullmatch(r"[0-9a-f]{40}", sha):
+        runs = api(f"repos/{UPSTREAM}/commits/{sha}/check-runs?check_name=license%2Fcla")
+        for check_run in runs["check_runs"]:
+            if (check_run["app"]["slug"] == "microsoft-github-policy-service"
+                    and check_run["conclusion"] != "success"
+                    and check_run["output"]["title"] == "Contributor License Agreement is not agreed yet."):
+                labels.add("Needs-CLA")
+    for label in sorted(labels):
         if label in LABELS:
             reasons.append(f"- `{label}` — {LABELS[label]}")
         elif re.fullmatch(r"(?:Error-[\w-]+|[\w-]+-Error|Blocked-[\w-]+|Validation-[\w-]+-Failed)", label):

@@ -262,11 +262,40 @@ jobs:
           DRAFT: ${{ inputs.draft_release }}
         run: bash scripts/release/publish.sh release
 
-  channels:
+  # Bind release secrets directly to each job, just as in the manual retry workflow.
+  brew:
+    needs: release
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    environment: release
+    concurrency: tarsc-homebrew
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Push the verified formula to the tap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: bash scripts/release/tap.sh
+  winget:
+    needs: release
     permissions:
       contents: read
       deployments: write
       issues: write
-    if: github.event_name == 'push'
-    needs: release
-    uses: ./.github/workflows/channels.yml
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    runs-on: windows-2025
+    environment: release
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/submit-winget
+        with:
+          token: ${{ secrets.WINGET_TOKEN }}
+
+  verify-install:
+    needs: brew
+    uses: ./.github/workflows/verify-install.yml

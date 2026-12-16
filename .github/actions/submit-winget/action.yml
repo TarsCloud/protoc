@@ -1,0 +1,29 @@
+name: Submit WinGet manifests
+description: Submit a release and record the Microsoft review in the originating repository
+inputs:
+  token:
+    description: GitHub token for WinGet Create
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Submit manifests for community review
+      id: submit
+      shell: pwsh
+      env:
+        WINGET_CREATE_GITHUB_TOKEN: ${{ inputs.token }}
+      run: ./scripts/release/winget.ps1
+    - name: Record the upstream PR or report submission failure
+      if: always() && !cancelled() && steps.submit.outputs.skipped != 'true' && steps.submit.outcome != 'skipped'
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ steps.submit.outputs.pr }}
+        PYTHONUTF8: '1'
+      run: |
+        if ($env:PR_NUMBER) {
+          python scripts/release/winget_review.py submit --pr $env:PR_NUMBER
+        } else {
+          python scripts/release/winget_review.py submit
+          throw "No WinGet PR number received. Inspect the submission log before resubmitting."
+        }

@@ -2,7 +2,7 @@
 
 [中文](release.zh.md) · [Releases](https://github.com/TarsCloud/protoc/releases) · [Offline and project-pinned installs](distribution.md)
 
-These channels become available after the first stable release. Verify installation with `tarsc --version`.
+Verify installation with `tarsc --version`.
 
 - **Homebrew** on macOS and Linux, Intel and ARM64. Run `brew tap tarscloud/tap` and `brew install tarscloud/tap/tarsc`. If prompted, review the [formula](https://github.com/TarsCloud/homebrew-tap/blob/main/Formula/tarsc.rb), then run `brew trust --formula tarscloud/tap/tarsc` and retry.
 - **Debian and Ubuntu** on amd64, arm64 and armhf. Install curl and GnuPG, then download and inspect the [APT setup script](../scripts/install-apt.sh). Verify the key fingerprint against `AF305210D15678E464353944F8970F70B81937DC`. It uses a dedicated Signed-By keyring and a flat repository hosted on the latest GitHub Release.
@@ -21,6 +21,8 @@ sudo apt-get update && sudo apt-get install tarsc
 Protect version tags and restrict the release environment to trusted `v*` tags. With a public TarsCloud/homebrew-tap repository on main, run `bash scripts/release/bootstrap.sh` once. Securely back up `~/.config/tarsc-release`. Configure a dedicated classic PAT with public_repo scope using `gh secret set WINGET_TOKEN --env release -R TarsCloud/protoc` following [Microsoft's instructions](https://github.com/microsoft/winget-create/blob/main/doc/token.md). Without it the manifests are included in the release and submission is skipped.
 
 After merging the complete workflow and compiler changes into TarsCloud/protoc, push a new stable tag such as `v2.0.0`. The [workflow](../.github/workflows/compat.yml) builds seven ZIPs, runs native and compatibility tests, validates the packages, signs the lock and APT index, and checks GitHub asset hashes before publishing. APT tracks Latest. Homebrew and WinGet run separately after publication. Copy the released lock into consumer repositories without rebuilding.
+
+After the tap updates, CI installs the public packages on Ubuntu and macOS. Run `gh workflow run verify-install.yml --ref main` to repeat these checks without publishing.
 
 To retry one channel, run `gh workflow run channels.yml --ref v2.0.0 -f channel=brew` or select `winget` after checking for an existing PR. Inspect failed drafts before retrying. Never move an existing tag. Publish fixes under a higher patch version.
 

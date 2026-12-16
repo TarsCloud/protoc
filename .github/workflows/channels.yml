@@ -1,6 +1,5 @@
 name: Update tarsc channels
 on:
-  workflow_call:
   workflow_dispatch:
     inputs:
       channel:
@@ -12,7 +11,7 @@ permissions:
   contents: read
 jobs:
   brew:
-    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.channel == 'brew')
+    if: github.ref_type == 'tag' && inputs.channel == 'brew'
     runs-on: ubuntu-24.04
     environment: release
     concurrency: tarsc-homebrew
@@ -30,7 +29,7 @@ jobs:
       contents: read
       deployments: write
       issues: write
-    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.channel == 'winget')
+    if: github.ref_type == 'tag' && inputs.channel == 'winget'
     runs-on: windows-2025
     environment: release
     timeout-minutes: 15
@@ -38,23 +37,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Submit manifests for community review
-        id: submit
-        shell: pwsh
-        env:
-          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
-        run: ./scripts/release/winget.ps1
-      - name: Record the upstream PR or report submission failure
-        if: always() && !cancelled() && steps.submit.outputs.skipped != 'true' && steps.submit.outcome != 'skipped'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ steps.submit.outputs.pr }}
-          PYTHONUTF8: '1'
-        run: |
-          if ($env:PR_NUMBER) {
-            python scripts/release/winget_review.py submit --pr $env:PR_NUMBER
-          } else {
-            python scripts/release/winget_review.py submit
-            throw "No WinGet PR number received. Inspect the submission log before resubmitting."
-          }
+      - uses: ./.github/actions/submit-winget
+        with:
+          token: ${{ secrets.WINGET_TOKEN }}

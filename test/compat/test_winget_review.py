@@ -36,6 +36,9 @@ class ReviewTests(unittest.TestCase):
     def api(self, path, **body):
         self.calls.append((path, body))
         base = path.split("?")[0]
+        if base == f"repos/{tracker.UPSTREAM}/commits/{'a' * 40}/check-runs":
+            self.assertTrue(path.endswith("?check_name=license%2Fcla"))
+            return {"check_runs": [self.cla]}
         if base == tracker.PULLS + "/123/files":
             return self.files
         if base == tracker.PULLS + "/123":
@@ -76,6 +79,18 @@ class ReviewTests(unittest.TestCase):
         self.pr.update(state="closed", merged_at=(datetime.now(timezone.utc) -
                        timedelta(hours=hours)).isoformat())
         tracker.poll()
+
+    def test_cla_check_without_label(self):
+        self.start()
+        self.pr["head"] = {"sha": "a" * 40}
+        self.cla = {"app": {"slug": "microsoft-github-policy-service"}, "conclusion": None,
+                    "output": {"title": "Contributor License Agreement is not agreed yet."}}
+        tracker.poll()
+        self.assertEqual(self.states["state"], "error")
+        self.assertIn("Needs-CLA", self.issues[0]["body"])
+        self.cla["conclusion"] = "success"
+        tracker.poll()
+        self.assertEqual(self.states["state"], "pending")
 
     def test_idle(self):
         tracker.poll()

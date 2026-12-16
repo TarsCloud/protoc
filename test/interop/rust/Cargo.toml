@@ -3,6 +3,9 @@ name = "tars-complex-interop-rust"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+push = []
+
 [dependencies]
 tars-core = { path = "../../../../rust/tars-core" }
 tars-protocol = { path = "../../../../rust/tars-protocol" }

@@ -5,7 +5,7 @@ use tars_complex_interop_rust::common::interop_common::{
     CommonMeta, CommonResult, CommonStatus, COMMON_NAMESPACE_TAG, COMMON_PROTOCOL_VERSION,
 };
 use tars_complex_interop_rust::complex::interop_test::{
-    ComplexServiceProxy, PushNotice, LeafDetail, MiddleRecord, RootEnvelope, StatusCode,
+    ComplexServiceProxy, LeafDetail, MiddleRecord, RootEnvelope, StatusCode,
     COMPLEX_SCHEMA_VERSION, COMPLEX_SERVICE_NAME, MAX_BATCH_WEIGHT,
 };
 use tars_complex_interop_rust::{
@@ -276,7 +276,9 @@ async fn run_suite(host: &str, port: &str) -> CheckResult {
         .string_to_proxy(&obj_name)
         .map_err(|e| format!("string_to_proxy failed: {}", e))?;
     let client = ComplexServiceProxy::new(proxy);
+    #[cfg(feature = "push")]
     if std::env::var("RPC_PUSH").as_deref() == Ok("1") {
+        use tars_complex_interop_rust::complex::interop_test::PushNotice;
         let (tx, mut rx) = tokio::sync::mpsc::channel(2);
         client.set_typed_push_callback::<PushNotice, _>(move |notice| {
             let _ = tx.try_send(notice);

@@ -34,6 +34,7 @@ COMMON_FLAGS=(
     "${TARS_INCLUDES[@]}"
     -I"${GEN_DIR}"
 )
+if [[ ${RPC_PUSH:-0} == 1 ]]; then COMMON_FLAGS+=(-DINTEROP_PUSH); fi
 COMMON_LIBS=(
     -L"${TARS_LIBDIR}"
     -ltarsservant

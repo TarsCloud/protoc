@@ -12,7 +12,7 @@ import com.qq.tars.interop.complex.interopcommon.InteropCommonConst;
 import com.qq.tars.interop.complex.interoptest.ComplexServicePrx;
 import com.qq.tars.interop.complex.interoptest.InteropTestConst;
 import com.qq.tars.interop.complex.interoptest.PushNotice;
-import com.qq.tars.client.push.PushCallback;
+import com.qq.tars.protocol.tars.TarsInputStream;
 import com.qq.tars.interop.complex.interoptest.LeafDetail;
 import com.qq.tars.interop.complex.interoptest.MiddleRecord;
 import com.qq.tars.interop.complex.interoptest.RootEnvelope;
@@ -76,7 +76,11 @@ public final class ComplexInteropClient {
 
             if ("1".equals(System.getenv("RPC_PUSH"))) {
                 java.util.concurrent.BlockingQueue<PushNotice> pushes = new java.util.concurrent.LinkedBlockingQueue<>();
-                ((ServantProxy) proxy).setPushCallback(PushCallback.typed(PushNotice::new, pushes::offer));
+                ((ServantProxy) proxy).setPushCallback(bytes -> {
+                    PushNotice notice = new PushNotice();
+                    notice.readFrom(new TarsInputStream(bytes));
+                    pushes.offer(notice);
+                });
                 LeafDetail probe = new LeafDetail();
                 probe.iVal = 42;
                 probe.strVal = "interop-push-probe";

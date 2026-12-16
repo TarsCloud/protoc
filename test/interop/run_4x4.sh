@@ -40,6 +40,7 @@ for arg in "$@"; do
     *) echo "Usage: $0 [--extended] [--kotlin] [--android] [--behavior] [--push]" >&2; exit 2 ;;
   esac
 done
+export RPC_PUSH="$push"
 if (( extended )); then
   LANGS+=(python php node typescript)
   PORTS+=("${INTEROP_PYTHON_PORT:-19105}" "${INTEROP_PHP_PORT:-19106}"
@@ -359,7 +360,6 @@ PASS_COUNT=0
 FAIL_COUNT=0
 TOTAL_COUNT=$((M*N))
 
-export RPC_PUSH="$push"
 if (( push )); then printf 'client\tserver\tresult\n' > "$LOG_DIR/push.tsv"; fi
 for ((ci=0; ci<M; ci++)); do
   client="${CLIENTS[$ci]}"

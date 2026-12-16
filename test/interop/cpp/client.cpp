@@ -505,6 +505,7 @@ int main(int argc, char *argv[])
         const InteropCommon::CommonMeta metaA = makeMetaA();
         const InteropCommon::CommonMeta metaB = makeMetaB();
 
+#ifdef INTEROP_PUSH
         if (getenv("RPC_PUSH") && string(getenv("RPC_PUSH")) == "1") {
             struct Callback : InteropTest::ComplexServicePushCallback<InteropTest::PushNotice> {
                 std::promise<string> received;
@@ -525,6 +526,7 @@ int main(int argc, char *argv[])
             cout << "RPC_PUSH_OK" << endl;
         }
 
+#endif
         // 0. tars_ping + generated constants verification
         runCase("0. tars_ping", [&]() {
             assertEq(InteropCommon::COMMON_PROTOCOL_VERSION, static_cast<tars::Int32>(1), "COMMON_PROTOCOL_VERSION");

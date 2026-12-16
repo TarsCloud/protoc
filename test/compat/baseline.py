@@ -74,16 +74,16 @@ def replay(work, temp, candidate, cpp_tool, report):
         changes = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
         report['outputs'][lang] = dict(reference=before, candidate=after, differences=changes)
         print(f'{lang}: {len(inputs)} IDLs, {len(before)} reference, {len(after)} candidate, {len(changes)} changed')
-        if len(before) != expected or before.keys() != after.keys() or (lang == 'rust' and changes):
+        if len(before) != expected or before.keys() != after.keys():
             failed.append(lang)
-        if lang == 'java':
-            # BIN-15 and BIN-18 intentionally change optional scalar handling.
-            # Pin both complete files so no other edit or missing fix is accepted.
-            reviewed = json.loads((HERE / 'java-optional-sha256.json').read_text())
+        # Only allow reviewed Java optional fields and the Rust typed push callback.
+        pins = {'java': 'java-optional-sha256.json', 'rust': 'rust-push-sha256.json'}
+        if lang in pins:
+            reviewed = json.loads((HERE / pins[lang]).read_text())
             actual = {name: dict(reference=before.get(name), candidate=after.get(name))
                       for name in changes}
             if actual != reviewed:
-                failed.append('java optional field baselines')
+                failed.append(f'{lang} reviewed output baselines')
         if lang == 'cpp':
             # Keep complete diffs for review. A passing file-list check does not imply ABI parity.
             with (HERE / '.logs/cpp.diff').open('w') as diff:

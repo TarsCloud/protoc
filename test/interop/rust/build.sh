@@ -22,7 +22,9 @@ if [[ ${1:-} == --legacy ]]; then output=(-o "rust:$GEN_DIR"); fi
     "$INTEROP_DIR/complex.tars"
 
 echo "[rust-build] Building Rust server & client (locked)"
-cargo build --locked \
+set --
+if [[ ${RPC_PUSH:-0} == 1 ]]; then set -- --features push; fi
+cargo build --locked "$@" \
     --manifest-path "$SCRIPT_DIR/Cargo.toml" \
     --target-dir "$SCRIPT_DIR/target"
 

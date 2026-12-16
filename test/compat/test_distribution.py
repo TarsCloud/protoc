@@ -79,10 +79,11 @@ def check(tmp):
     names = ['tars2cpp', 'tars2case', 'tars2go', 'tars2py', 'tars2python', 'tars2android', 'tars2c', 'tars2cs', 'tars2oc', 'tars2node']
     args = [arg for name in names for arg in ('--alias', name)]
     aliases = [exe.with_name(name + exe.suffix) for name in names]
-    aliases[1].write_bytes(b'unmanaged')
-    run('install', *opts, *args, error='tars2go')
-    assert not exe.exists() and not aliases[0].exists() and aliases[1].read_bytes() == b'unmanaged'
-    aliases[1].unlink()
+    conflict = aliases[names.index('tars2case')]
+    conflict.write_bytes(b'unmanaged')
+    run('install', *opts, *args, error=conflict.name)
+    assert not exe.exists() and not aliases[0].exists() and conflict.read_bytes() == b'unmanaged'
+    conflict.unlink()
     run('install', *opts, *args)
     for path in aliases:
         assert path.samefile(exe)

@@ -21,7 +21,7 @@ func same(a, b string) bool {
 
 func validAlias(name string) bool {
 	switch name {
-	case "tarsmerge", "tars2cpp", "tars2node", "tars2android", "tars2c", "tars2cs", "tars2oc", "tars2py", "tars2python", "tars2go":
+	case "tars2case", "tarsmerge", "tars2cpp", "tars2node", "tars2android", "tars2c", "tars2cs", "tars2oc", "tars2py", "tars2python", "tars2go":
 		return true
 	}
 	return false

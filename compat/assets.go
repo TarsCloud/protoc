@@ -4,5 +4,5 @@ package compat
 
 import "embed"
 
-//go:embed cpp/LICENSE cpp/CMakeLists.txt cpp/*/CMakeLists.txt cpp/*/*.cpp cpp/*/*.h cpp/tarsgrammar/tars.l cpp/tarsgrammar/tars.y cpp/tarsgrammar/prebuilt/tars.*
+//go:embed cpp/LICENSE cpp/CMakeLists.txt cpp/pb2tarscpp/CMakeLists.txt cpp/pb2tarscpp/*.cpp cpp/pb2tarscpp/*.h
 var Sources embed.FS

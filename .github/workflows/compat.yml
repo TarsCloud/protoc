@@ -167,11 +167,10 @@ jobs:
           git -C tup apply "$PWD/protoc/test/compat/p6/tup-c-copy.patch"
           cmake --build cpp/build --target tars2c tars2cs tars2oc tars2case tarsmerge --parallel 3
           (cd dist && shasum -a 256 -c tarsc-compat.sha256 && tar xzf tarsc-compat.tar.gz)
-          cmake -S dist/cpp -B compat-build -DTARS_VERSION=3.0.24 \
-            -DTARSUTIL_INCLUDE_DIR="$PWD/cpp/util/include" -DTARSTUP_INCLUDE_DIR="$PWD/cpp/servant" \
-            -DTARSUTIL_LIBRARY="$PWD/cpp/build/lib/libtarsutil.a"
-          cmake --build compat-build --parallel 3
+          mkdir -p compat-build/bin
+          for tool in tars2case tarsmerge; do cp "$TARSC_EXECUTABLE" "compat-build/bin/$tool"; done
           bash protoc/test/compat/p6/compare.sh cpp/build/bin compat-build/bin
+          export LEGACY_BIN="$PWD/compat-build/bin"
           LEGACY_TARS2C="$PWD/cpp/build/bin/tars2c" bash protoc/test/compat/p6/c-codec.sh
           bash protoc/test/compat/p6/run.sh apple
           ANDROID_TEST_CP="$PWD/java/examples/tars-native-server/build/install/tars-native-server/lib/*" bash protoc/test/compat/p6/run.sh legacy

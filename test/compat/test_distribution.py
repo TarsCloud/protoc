@@ -76,7 +76,7 @@ def check(tmp):
         path = sdk / name / ('tarsc.exe' if name.startswith('windows-') else 'tarsc')
         assert hashlib.sha256(path.read_bytes()).hexdigest() == asset['binary_sha256']
     run('bundle', *local, '--prefix', sdk.parent, error='fresh staging')
-    names = ['tars2cpp', 'tars2go', 'tars2py', 'tars2python', 'tars2android', 'tars2c', 'tars2cs', 'tars2oc', 'tars2node']
+    names = ['tars2cpp', 'tars2case', 'tars2go', 'tars2py', 'tars2python', 'tars2android', 'tars2c', 'tars2cs', 'tars2oc', 'tars2node']
     args = [arg for name in names for arg in ('--alias', name)]
     aliases = [exe.with_name(name + exe.suffix) for name in names]
     aliases[1].write_bytes(b'unmanaged')
@@ -92,7 +92,7 @@ def check(tmp):
     subprocess.run([aliases[names.index('tars2android')], '--dir=' + str(tmp/'android'),
                     ROOT/'test/compat/p6/Sample.tars'], check=True)
     assert sorted(f.name for f in (tmp/'android').rglob('*.java')) == ['Detail.java', 'Msg.java', 'State.java']
-    for alias, expected in [('tars2c', 'Sample.c'), ('tars2cs', 'Com/QQ/Demo/Msg.cs'), ('tars2oc', 'DemoMsg.m')]:
+    for alias, expected in [('tars2case', 'echo.case'), ('tars2c', 'Sample.c'), ('tars2cs', 'Com/QQ/Demo/Msg.cs'), ('tars2oc', 'DemoMsg.m')]:
         subprocess.run([aliases[names.index(alias)], '--dir=' + str(tmp/alias),
                         ROOT/'test/compat/p6/Sample.tars'], check=True)
         assert (tmp/alias/expected).is_file()

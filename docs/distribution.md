@@ -85,7 +85,7 @@ Overrides must match the effective lock in integrated packages. Unsetting overri
 
 ## P9 managed installs and signed updates
 
-Run `./tarsc install` offline and add `~/.tars/bin` to PATH. On Windows the installer uses an NTFS directory junction under `%USERPROFILE%\.tars`. Use `tarsc list`, `tarsc use VERSION`, `tarsc rollback` and `tarsc uninstall`. Managed installs provide six aliases including tarsmerge. Fixed installations still take --prefix and explicit --alias flags. Use --prefix ~/.local for the former default location.
+Run `./tarsc install` offline and add `~/.tars/bin` to PATH. On Windows the installer uses an NTFS directory junction under `%USERPROFILE%\.tars`. Use `tarsc list`, `tarsc use VERSION`, `tarsc rollback` and `tarsc uninstall`. Managed installs provide aliases including tars2case and tarsmerge. Fixed installations still take --prefix and explicit --alias flags. Use --prefix ~/.local for the former default location.
 
 Supported hosts are linux-amd64, linux-arm64, linux-armv7, darwin-amd64, darwin-arm64, windows-amd64 and windows-arm64. Integrated packages verify the bundled tool and run `share --lock FILE` offline. They reuse ~/.tars/versions or TARSC_CACHE_DIR. Explicit resolve can still download locked assets. TARSC_OFFLINE=1 blocks downloads and online updates.
 

@@ -177,7 +177,7 @@ func activate(root string, state profile, next selection) error {
 			os.RemoveAll(dir)
 		}
 	}()
-	paths, err := targets(dir, []string{"tars2cpp", "tars2go", "tars2py", "tars2python", "tars2node", "tars2android", "tars2c", "tars2cs", "tars2oc", "tarsmerge"})
+	paths, err := targets(dir, []string{"tars2cpp", "tars2go", "tars2py", "tars2python", "tars2node", "tars2android", "tars2c", "tars2cs", "tars2oc", "tars2case", "tarsmerge"})
 	if err != nil {
 		return err
 	}

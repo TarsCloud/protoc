@@ -13,6 +13,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,15 +66,19 @@ func NewCLI() *compiler.CommandLineInterface {
 
 func main() {
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
-	argsForMerge := os.Args[1:]
-	mergeCommand := name == "tarsmerge"
-	if !mergeCommand && legacyTools[name] == "" && len(argsForMerge) > 0 && (argsForMerge[0] == "merge" || argsForMerge[0] == "--compat=tarsmerge") {
-		mergeCommand = true
-		argsForMerge = argsForMerge[1:]
+	toolArgs := os.Args[1:]
+	tools := map[string]func([]string, io.Writer) error{"tarsmerge": merge, "tars2case": generateCases}
+	if tools[name] == nil && legacyTools[name] == "" && len(toolArgs) > 0 {
+		switch toolArgs[0] {
+		case "case", "--compat=tars2case":
+			name, toolArgs = "tars2case", toolArgs[1:]
+		case "merge", "--compat=tarsmerge":
+			name, toolArgs = "tarsmerge", toolArgs[1:]
+		}
 	}
-	if mergeCommand {
-		if err := merge(argsForMerge, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "tarsmerge:", err)
+	if run := tools[name]; run != nil {
+		if err := run(toolArgs, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 			os.Exit(1)
 		}
 		return

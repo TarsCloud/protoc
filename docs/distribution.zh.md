@@ -57,7 +57,7 @@ bash build.sh dist
 
 开发候选。维护者从编译器根目录执行 `bash build.sh dist`。在同一可信发行渠道提供 tarsc-sdk.tar.gz、tarsc-sdk.sha256、各平台 ZIP、锁文件、宿主机程序。校验整个 SDK 归档后再解包，其中包含构建时执行的 CMake 和 Node 脚本。普通用户升级到已经集成 SDK 的语言包后可保留原命令，无需设置环境变量。没有集成 SDK 的历史版本保持原行为。
 
-以下命令在临时目录演示两种独立操作。第一种从已校验的 ZIP 组装 SDK，第二种安装固定版本的命令。安装时可以重复指定 --alias，可选名称为 tars2cpp、tars2go、tars2node、tars2c、tars2cs、tars2oc、tars2android、tarsmerge、tars2py 和 tars2python。仅在新前缀安装。安装器遇到冲突会保留已有文件，撤销本次已创建的链接。卸载时检查记录、程序摘要及链接归属。
+以下命令在临时目录演示两种独立操作。第一种从已校验的 ZIP 组装 SDK，第二种安装固定版本的命令。安装时可以重复指定 --alias，可选名称为 tars2cpp、tars2go、tars2node、tars2c、tars2cs、tars2oc、tars2android、tars2case、tarsmerge、tars2py 和 tars2python。仅在新前缀安装。安装器遇到冲突会保留已有文件，撤销本次已创建的链接。卸载时检查记录、程序摘要及链接归属。
 
 ```bash
 set -e

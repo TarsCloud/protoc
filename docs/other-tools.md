@@ -41,24 +41,25 @@ The standalone tars-codec JAR supports the default Android package names. Keep e
 
 Options include `--base-package=org.example`, `--extends-package=com.tars`, `--not-force-array`, `--check-default=true`, `--with-JavaBeanRule` and `--include`. Vectors default to arrays. In list mode vector<byte> still maps to byte[]. Native CLI example: `--android_opt=base-package=org.example,not-force-array=true`. Set the charset on the streams. Legacy comparison, cloning and hash helpers are outside the codec scope.
 
-## C++ compatibility tools
+## Test cases and the Protobuf plugin
 
-The sources from TarsCpp 7dc4f29 now live in [protoc/compat/cpp](../compat/cpp/). TarsCpp ships a source archive. CMake checks its SHA-256 and extracts it into the build tree. Command names, flags, runtimes and install locations are preserved. Installing the Go tarsc binary alone does not install the C++ tools.
+`tars2case`, `tarsc case` and `tarsc --compat=tars2case` share the Go parser. The default produces a .case per operation. Use --json for .case and .desc files or --web for JSON per interface. Web mode writes to stdout without --dir. Use --out to specify a basename without an extension. Use separate directories for interfaces with overlapping method names to avoid overwrites.
 
-To build separately, point CMake at an installed TarsCpp SDK. Match the SDK version for comments in generated files. Use `-DTARSC_REGENERATE_PARSER=OFF` for the bundled parser. For the plugin add `-DTARS_PROTOBUF=ON` and provide Protobuf and libprotoc.
+The compatibility source archive contains only the optional pb2tarscpp plugin. Standalone builds require Protobuf and libprotoc.
 
-```bash
-cmake -S compat/cpp -B build/compat -DCMAKE_PREFIX_PATH=/path/to/TarsCpp -DTARS_VERSION=3.0.24
+```sh
+tarsc case --dir=cases Sample.tars
+tarsc --compat=tars2case --json --dir=json Sample.tars
+tars2case --web --dir=web --out=api Sample.tars
+cmake -S compat/cpp -B build/compat -DTARS_PROTOBUF=ON
 cmake --build build/compat --parallel 3
-cmake --install build/compat --prefix "$PWD/build/sdk"
-bash test/compat/p6/compare.sh /path/to/old/tools build/compat/bin
 ```
 
 | Legacy command | Scope |
 | --- | --- |
 | `tars2c --dir=gen Sample.tars` | Go `tarsc --c_out=gen Sample.tars` emits Sample.c and Sample.h for Tars_c.h and Tars_c.c. Supports --header, --include and --check-default=false |
 | `tars2android --dir=gen Sample.tars` | Go tarsc emits Android Java structs, enums, constants and TUP codecs under prx.Demo. Add `--client` for lightweight RPC. Legacy Agents require the old SDK |
-| `tars2case --json Sample.tars` or `tars2case --web Sample.tars` | Retain the legacy generator. Default .case, JSON and Web generation checked |
+| `tars2case --json Sample.tars` or `tars2case --web Sample.tars` | Go tarsc generates benchmark, JSON and Web cases |
 | `tarsmerge --out=merged.tars Box.tars` | P10 uses `tarsc merge --out=merged.tars Box.tars` with the same command alias |
 | `tars2cs` and `tars2oc` | Go tarsc generates per-type codecs for Tup.Tars and TarsObjectV2.h respectively. Both omit RPC |
 | `tools/tars2php` | The old C++ tool and pure PHP runtime were removed. Both Composer and standalone output use phptars `TARS_Struct`. Standalone files include the interface and proxy. Set the servant name in the client configuration |

@@ -7,6 +7,13 @@
 
 module InteropTest
 {
+    // The raw push payload is this struct's fields, without an outer struct tag.
+    struct PushNotice
+    {
+        0 require int seq;
+        1 require string text;
+    };
+
     // Schema version constant for RootEnvelope and handleEnumAndConst verification.
     const int COMPLEX_SCHEMA_VERSION = 3;
 

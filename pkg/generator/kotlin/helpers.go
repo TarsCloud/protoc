@@ -19,7 +19,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
 // kotlinHardKeywords lists all Kotlin hard keywords that must be backtick-escaped
@@ -496,6 +496,9 @@ func (g *Generator) toKotlinType(ns *ast.Namespace, t ast.Type, imp *importTrack
 		case ast.KindVoid:
 			return "Unit"
 		case ast.KindBool:
+			if g.localSymbolsFor(ns)["Boolean"] {
+				return "kotlin.Boolean"
+			}
 			return "Boolean"
 		case ast.KindByte:
 			if v.IsUnsigned {

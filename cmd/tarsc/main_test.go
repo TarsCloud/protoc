@@ -47,8 +47,8 @@ module AppNs {
 	cli.SetStderr(&stderr)
 
 	langs := cli.RegisteredLanguages()
-	if len(langs) != 12 {
-		t.Fatalf("expected 12 built-in languages, got %d: %v", len(langs), langs)
+	if len(langs) != 14 {
+		t.Fatalf("expected 14 built-in languages, got %d: %v", len(langs), langs)
 	}
 
 	args := []string{
@@ -65,7 +65,7 @@ module AppNs {
 	args = append(args, commonPath, svcPath)
 
 	if code := cli.Run(args); code != 0 {
-		t.Fatalf("CLI failed across 12 languages (code=%d):\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+		t.Fatalf("CLI failed across 14 languages (code=%d):\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
 	}
 
 	// Verify Go cross-namespace import prefix worked end-to-end via --go_opt=module=...
@@ -365,6 +365,7 @@ func TestTarscCLIKotlinInteropIDL(t *testing.T) {
 		"com/qq/tars/interop/complex/interoptest/InteropTestConsts.kt",
 		"com/qq/tars/interop/complex/interoptest/LeafDetail.kt",
 		"com/qq/tars/interop/complex/interoptest/MiddleRecord.kt",
+		"com/qq/tars/interop/complex/interoptest/PushNotice.kt",
 		"com/qq/tars/interop/complex/interoptest/RootEnvelope.kt",
 		"com/qq/tars/interop/complex/interoptest/StatusCode.kt",
 	}

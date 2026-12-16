@@ -1,0 +1,10 @@
+#include "Defaults.tars"
+module Config {
+    const int OTHER = 7;
+    enum Size { Small, Large };
+    struct Extra {
+        0 optional Mode mode = Busy;
+        1 optional Size size = Large;
+        2 optional int count = LIMIT;
+    };
+};

@@ -11,6 +11,8 @@ import com.qq.tars.interop.complex.interopcommon.CommonStatus;
 import com.qq.tars.interop.complex.interopcommon.InteropCommonConst;
 import com.qq.tars.interop.complex.interoptest.ComplexServicePrx;
 import com.qq.tars.interop.complex.interoptest.InteropTestConst;
+import com.qq.tars.interop.complex.interoptest.PushNotice;
+import com.qq.tars.client.push.PushCallback;
 import com.qq.tars.interop.complex.interoptest.LeafDetail;
 import com.qq.tars.interop.complex.interoptest.MiddleRecord;
 import com.qq.tars.interop.complex.interoptest.RootEnvelope;
@@ -72,6 +74,23 @@ public final class ComplexInteropClient {
         try {
             proxy = communicator.stringToProxy(ComplexServicePrx.PROXY, objName);
 
+            if ("1".equals(System.getenv("RPC_PUSH"))) {
+                java.util.concurrent.BlockingQueue<PushNotice> pushes = new java.util.concurrent.LinkedBlockingQueue<>();
+                ((ServantProxy) proxy).setPushCallback(PushCallback.typed(PushNotice::new, pushes::offer));
+                LeafDetail probe = new LeafDetail();
+                probe.iVal = 42;
+                probe.strVal = "interop-push-probe";
+                if (proxy.echoScalars(probe, new Holder<>()) != probe.iVal) throw new AssertionError("probe");
+                try {
+                    PushNotice notice = pushes.poll(3, java.util.concurrent.TimeUnit.SECONDS);
+                    if (notice == null) throw new AssertionError("missing push");
+                    if (notice.seq != 42 || !"push".equals(notice.text)) throw new AssertionError("bad push");
+                    System.out.println("RPC_PUSH_OK");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+            }
             List<NamedCheck> checks = Arrays.asList(
                     new NamedCheck("0. tars_ping", p -> testPing(p)),
                     new NamedCheck("1. echoScalars", p -> testEchoScalars(p)),

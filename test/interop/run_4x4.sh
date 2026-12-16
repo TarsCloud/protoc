@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# 4x4 Cross-Language Tars RPC Interoperability Test Runner
-# Orchestrates C++ (:19101), Go (:19102), Rust (:19103), and Java (:19104)
-# servers & clients built strictly from tarsc-generated code, executing all
-# 16 client -> server combinations and reporting a 4x4 PASS/FAIL matrix.
-#
+# Default: full suite for the original four runtimes. --extended adds
+# Python, PHP, Node.js and TypeScript using the same ten methods and ping.
+# --kotlin adds a client and server. --android adds only an ART client.
+# --push runs a generated PushNotice probe in every cell plus the Go mixed-traffic suite.
 # Compatible with macOS Bash 3.2+ and Linux Bash 4+.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+source "$SCRIPT_DIR/env.sh"
 LOG_DIR="${SCRIPT_DIR}/.logs"
 
 HOST="${INTEROP_HOST:-127.0.0.1}"
@@ -22,6 +22,45 @@ PORTS=(
   "${INTEROP_RUST_PORT:-19103}"
   "${INTEROP_JAVA_PORT:-19104}"
 )
+
+source "$SCRIPT_DIR/extended/clients.sh"
+ANDROID_REMOTE=""
+extended=0
+kotlin=0
+android=0
+behavior=0
+push=0
+for arg in "$@"; do
+  case "$arg" in
+    --extended) extended=1 ;;
+    --kotlin) kotlin=1 ;;
+    --android) android=1 ;;
+    --behavior) behavior=1 ;;
+    --push) push=1 ;;
+    *) echo "Usage: $0 [--extended] [--kotlin] [--android] [--behavior] [--push]" >&2; exit 2 ;;
+  esac
+done
+if (( extended )); then
+  LANGS+=(python php node typescript)
+  PORTS+=("${INTEROP_PYTHON_PORT:-19105}" "${INTEROP_PHP_PORT:-19106}"
+          "${INTEROP_NODE_PORT:-19107}" "${INTEROP_TYPESCRIPT_PORT:-19108}")
+  NODE_TEST_ROOT="$(cd "${NODE_TEST_ROOT:-$REPO_ROOT}" && pwd)"
+  TARSPHP_DIR="$(cd "${TARSPHP_DIR:-$WORKSPACE/php}" && pwd)"
+  if (( push )); then
+    NODE_RPC_ROOT="${NODE_RPC_ROOT:-$WORKSPACE/nodejs/rpc}"
+    export NODE_RPC_ROOT
+  fi
+  export NODE_TEST_ROOT TARSPHP_DIR
+fi
+if (( kotlin )); then
+  LANGS+=(kotlin)
+  PORTS+=("${INTEROP_KOTLIN_PORT:-19109}")
+fi
+N=${#LANGS[@]}
+CLIENTS=("${LANGS[@]}")
+if (( android )); then CLIENTS+=(android); fi
+M=${#CLIENTS[@]}
+MATRIX="${M}x${N}"
 
 SERVER_PIDS=()
 SERVER_LANGS=()
@@ -127,6 +166,9 @@ cleanup() {
   fi
   CLEANED_UP=1
   stop_servers
+  if [[ -n "$ANDROID_REMOTE" ]]; then
+    adb -s "$TARS_ANDROID_SERIAL" shell rm -f "$ANDROID_REMOTE" || true
+  fi
   if [[ -n "${TMP_DIR}" && -d "${TMP_DIR}" ]]; then
     rm -rf "${TMP_DIR}"
   fi
@@ -159,7 +201,7 @@ run_script() {
 }
 
 # 1. Verify required language scripts exist.
-for lang in "${LANGS[@]}"; do
+for lang in "${LANGS[@]:0:4}"; do
   for script_name in build.sh run_server.sh run_client.sh; do
     script_path="${SCRIPT_DIR}/${lang}/${script_name}"
     if [[ ! -f "${script_path}" ]]; then
@@ -170,21 +212,40 @@ for lang in "${LANGS[@]}"; do
 done
 
 mkdir -p "${LOG_DIR}"
+if (( N > 4 )); then
+  printf 'client\tserver\tresult\tms\tprofile\n' > "$LOG_DIR/matrix.tsv"
+else
+  printf 'client\tserver\tresult\tms\n' > "$LOG_DIR/matrix.tsv"
+fi
+: > "$LOG_DIR/compiler.log"
 RUN_START_MS="$(now_ms)"
 
-# 2. Build fresh tarsc binary into a temp directory and export TARSC_BIN.
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tarsc-4x4.XXXXXX")"
-TARSC_BIN="${TMP_DIR}/tarsc"
-export TARSC_BIN
+# Resolve before changing directory so a caller can pass a relative executable.
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tarsc-rpc.XXXXXX")"
+export RPC_WORK="$TMP_DIR"
+echo "=== [1/4] Checking compiler and runtimes ==="
+resolve_compiler "$TMP_DIR/tarsc"
+resolve_cpp
+resolve_java
+for tool in go cargo "${CXX:-c++}" "$JAVA_BIN" "$JAVAC_BIN" python3; do
+  command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
+done
+for file in go/go.mod rust/tars-rpc/Cargo.toml; do
+  [[ -f "$WORKSPACE/$file" ]] || { echo "Missing runtime: $WORKSPACE/$file" >&2; exit 1; }
+done
+{
+  echo "Host: $(uname -sm)"
+  echo "Compiler: $TARSC_BIN"
+  "$TARSC_BIN" --version
+  python3 -c 'import hashlib,sys; print("SHA256:",hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TARSC_BIN"
+  echo "C++: $TARS_LIBDIR"
+  echo "Java: $TARSJAVA_CP"
+} | tee "$LOG_DIR/compiler.log"
 
-echo "=== [1/4] Building tarsc compiler ==="
-(cd "${REPO_ROOT}" && go build -o "${TARSC_BIN}" ./cmd/tarsc)
-echo "Built tarsc -> ${TARSC_BIN}"
-
-# 3. Build all 4 language servers & clients (fail fast on any build error).
+# 3. Build native language servers & clients (fail fast on any build error).
 echo ""
-echo "=== [2/4] Building all 4 interop implementations (cpp, go, rust, java) ==="
-for lang in "${LANGS[@]}"; do
+echo "=== [2/4] Building ${LANGS[*]} ==="
+for lang in "${LANGS[@]:0:4}"; do
   build_log="${LOG_DIR}/${lang}-build.log"
   echo "--- Building ${lang} ---"
   t0="$(now_ms)"
@@ -196,8 +257,28 @@ for lang in "${LANGS[@]}"; do
   echo "--- Built ${lang} in $((t1 - t0)) ms ---"
 done
 
+for ((i=4; i<N; i++)); do
+  lang="${LANGS[$i]}"
+  if [[ "$lang" == kotlin ]]; then
+    echo "--- Building Kotlin client and server (see $LOG_DIR/kotlin-build.log) ---"
+    build_kotlin > "$LOG_DIR/kotlin-build.log" 2>&1
+  else
+    bash "$SCRIPT_DIR/extended/run.sh" "$lang" build 2>&1 | tee "$LOG_DIR/$lang-build.log"
+  fi
+done
+if (( android )); then
+  build_android_client > "$LOG_DIR/android-build.log" 2>&1
+fi
+
+if (( behavior || push )); then
+  (
+    cd "$SCRIPT_DIR/go"
+    GOWORK=off go test -c -o "$RPC_WORK/behavior.test" ./behavior
+  ) > "$LOG_DIR/behavior-build.log" 2>&1
+fi
+
 # 4. Ensure target ports are free before launching servers.
-for i in 0 1 2 3; do
+for ((i=0; i<N; i++)); do
   lang="${LANGS[$i]}"
   port="${PORTS[$i]}"
   if port_open "${HOST}" "${port}"; then
@@ -206,17 +287,21 @@ for i in 0 1 2 3; do
   fi
 done
 
-# 5. Launch all 4 standalone servers in background and wait until TCP ports are ready.
+# 5. Launch standalone servers in background and wait until TCP ports are ready.
 echo ""
-echo "=== [3/4] Starting all 4 servers ==="
-for i in 0 1 2 3; do
+echo "=== [3/4] Starting $N servers ==="
+for ((i=0; i<N; i++)); do
   lang="${LANGS[$i]}"
   port="${PORTS[$i]}"
   srv_script="${SCRIPT_DIR}/${lang}/run_server.sh"
   srv_log="${LOG_DIR}/${lang}-server.log"
   : > "${srv_log}"
 
-  if [[ -x "${srv_script}" ]]; then
+  if [[ "$lang" == kotlin ]]; then
+    "$JAVA_BIN" -cp "$RPC_WORK/kotlin/classes:$TARSJAVA_CP" KotlinServerKt "$HOST" "$port" </dev/null >"$srv_log" 2>&1 &
+  elif (( i >= 4 )); then
+    bash "$SCRIPT_DIR/extended/run.sh" "$lang" server "$HOST" "$port" </dev/null >"$srv_log" 2>&1 &
+  elif [[ -x "${srv_script}" ]]; then
     (cd "${REPO_ROOT}" && exec "${srv_script}") </dev/null >"${srv_log}" 2>&1 &
   else
     (cd "${REPO_ROOT}" && exec bash "${srv_script}") </dev/null >"${srv_log}" 2>&1 &
@@ -229,7 +314,7 @@ done
 
 echo "Waiting for TCP readiness on ports ${PORTS[*]} (timeout=${READY_TIMEOUT}s)..."
 deadline=$(( $(date +%s) + READY_TIMEOUT ))
-for i in 0 1 2 3; do
+for ((i=0; i<N; i++)); do
   lang="${LANGS[$i]}"
   port="${PORTS[$i]}"
   pid="${SERVER_PIDS[$i]}"
@@ -255,7 +340,7 @@ done
 
 # Brief settle pause and liveness check after all ports bind.
 sleep 0.2
-for i in 0 1 2 3; do
+for ((i=0; i<N; i++)); do
   lang="${LANGS[$i]}"
   pid="${SERVER_PIDS[$i]}"
   if ! kill -0 "${pid}" 2>/dev/null; then
@@ -265,32 +350,50 @@ for i in 0 1 2 3; do
   fi
 done
 
-# 6. Execute all 16 client -> server combinations.
+# 6. Execute all client -> server combinations.
 echo ""
-echo "=== [4/4] Running 4x4 (16-pair) cross-language RPC interop matrix ==="
+echo "=== [4/4] Running $MATRIX cross-language RPC interop matrix ==="
 CELL_STATUS=()
 CELL_MS=()
 PASS_COUNT=0
 FAIL_COUNT=0
-TOTAL_COUNT=16
+TOTAL_COUNT=$((M*N))
 
-for ci in 0 1 2 3; do
-  client="${LANGS[$ci]}"
+export RPC_PUSH="$push"
+if (( push )); then printf 'client\tserver\tresult\n' > "$LOG_DIR/push.tsv"; fi
+for ((ci=0; ci<M; ci++)); do
+  client="${CLIENTS[$ci]}"
+  target_host="$HOST"
+  if [[ "$client" == android ]]; then target_host=10.0.2.2; fi
   client_script="${SCRIPT_DIR}/${client}/run_client.sh"
-  for si in 0 1 2 3; do
+  for ((si=0; si<N; si++)); do
     server="${LANGS[$si]}"
     port="${PORTS[$si]}"
-    idx=$((ci * 4 + si))
+    idx=$((ci * N + si))
     client_log="${LOG_DIR}/client-${client}-to-${server}.log"
 
     t0="$(now_ms)"
-    if (cd "${REPO_ROOT}" && run_script "${client_script}" "${HOST}" "${port}") >"${client_log}" 2>&1; then
+    if (
+      cd "$REPO_ROOT" || exit 1
+      if [[ "$client" == kotlin ]]; then
+        "$JAVA_BIN" -cp "$RPC_WORK/kotlin/classes:$TARSJAVA_CP" KotlinClientKt "$HOST" "$port"
+      elif [[ "$client" == android ]]; then
+        [[ "$port" =~ ^[0-9]{1,5}$ ]] || exit 2
+        adb -s "$TARS_ANDROID_SERIAL" shell RPC_PUSH="$push" CLASSPATH="$ANDROID_REMOTE" app_process / AndroidClient "$target_host" "$port"
+      elif (( ci >= 4 )); then
+        bash "$SCRIPT_DIR/extended/run.sh" "$client" client "$HOST" "$port"
+      else
+        run_script "$client_script" "$HOST" "$port"
+      fi
+    ) >"${client_log}" 2>&1 &&
+        grep -Fxq "$(echo "$client" | tr '[:lower:]' '[:upper:]')_CLIENT_OK ${target_host}:${port}" "$client_log" &&
+        { (( ! push )) || grep -Fxq RPC_PUSH_OK "$client_log"; }; then
       t1="$(now_ms)"
       elapsed=$((t1 - t0))
       CELL_STATUS[$idx]="PASS"
       CELL_MS[$idx]="${elapsed}"
       PASS_COUNT=$((PASS_COUNT + 1))
-      printf "  [PASS] %-4s -> %-4s (%s:%s) [%dms]\n" "${client}" "${server}" "${HOST}" "${port}" "${elapsed}"
+      printf "  [PASS] %-4s -> %-4s (%s:%s) [%dms]\n" "${client}" "${server}" "${target_host}" "${port}" "${elapsed}"
     else
       rc=$?
       t1="$(now_ms)"
@@ -298,37 +401,69 @@ for ci in 0 1 2 3; do
       CELL_STATUS[$idx]="FAIL"
       CELL_MS[$idx]="${elapsed}"
       FAIL_COUNT=$((FAIL_COUNT + 1))
-      printf "  [FAIL] %-4s -> %-4s (%s:%s) [%dms] (exit=%d, log=%s)\n" "${client}" "${server}" "${HOST}" "${port}" "${elapsed}" "${rc}" "${client_log}" >&2
+      printf "  [FAIL] %-4s -> %-4s (%s:%s) [%dms] (exit=%d, log=%s)\n" "${client}" "${server}" "${target_host}" "${port}" "${elapsed}" "${rc}" "${client_log}" >&2
       tail -n 25 "${client_log}" >&2 || true
     fi
+    if (( push )); then
+      printf '%s\t%s\t%s\n' "$client" "$server" "${CELL_STATUS[$idx]}" >> "$LOG_DIR/push.tsv"
+    fi
+    row=("$client" "$server" "${CELL_STATUS[$idx]}" "$elapsed")
+    if (( N > 4 )); then row+=(full); fi
+    (IFS=$'\t'; echo "${row[*]}") >> "$LOG_DIR/matrix.tsv"
   done
 done
+
+push_status=0
+if (( push )); then
+  echo "Push matrix: $PASS_COUNT/$TOTAL_COUNT (Push probe and normal calls)"
+  targets=()
+  for ((i=0; i<N; i++)); do targets+=("${LANGS[$i]}=${PORTS[$i]}"); done
+  if ! (cd "$RPC_WORK" && RPC_HOST="$HOST" RPC_TARGETS="${targets[*]}" \
+      ./behavior.test -test.run '^TestPushMixed$' -test.v -test.timeout=2m) > "$LOG_DIR/push.log" 2>&1; then
+    push_status=1
+    tail -24 "$LOG_DIR/push.log" >&2
+  fi
+  mixed=$(grep -c -- '--- PASS: TestPushMixed/' "$LOG_DIR/push.log" || true)
+  echo "Concurrent Push with Go client: $mixed/$N"
+  if [[ "$mixed" -ne "$N" ]]; then push_status=1; fi
+fi
+
+behavior_status=0
+if (( behavior )); then
+  targets=()
+  for ((i=0; i<N; i++)); do targets+=("${LANGS[$i]}=${PORTS[$i]}"); done
+  : > "$LOG_DIR/behavior.tsv"
+  echo "=== Testing RPC behavior with Go proxies against $N servers ==="
+  if ! (cd "$RPC_WORK" && RPC_HOST="$HOST" RPC_TARGETS="${targets[*]}" RPC_LOG_DIR="$LOG_DIR" \
+      ./behavior.test -test.run '^Test(Behavior|DispatchErrors|Schema|OptionalPresence)$' -test.v -test.timeout=3m) > "$LOG_DIR/behavior.log" 2>&1; then
+    behavior_status=1
+    grep -E 'FAIL|panic|_test.go:' "$LOG_DIR/behavior.log" | tail -30 >&2 || true
+  fi
+  passed=$(awk -F '\t' 'NR>1 && $4=="PASS" {n++} END {print n+0}' "$LOG_DIR/behavior.tsv")
+  expected=$((6 * N))
+  echo "Behavior summary: $passed/$expected PASSED (Go client)"
+  grep -E "^--- (PASS|FAIL): Test(Schema|DispatchErrors|OptionalPresence) " "$LOG_DIR/behavior.log" || true
+  if [[ "$passed" -ne "$expected" ]]; then behavior_status=1; fi
+  echo "Behavior report: $LOG_DIR/behavior.tsv"
+fi
 
 RUN_END_MS="$(now_ms)"
 TOTAL_ELAPSED_MS=$((RUN_END_MS - RUN_START_MS))
 
-# 7. Print 4x4 results matrix table.
-echo ""
-echo "======================================================================================="
-echo "4x4 Cross-Language Tars RPC Interop Results Matrix"
-echo "======================================================================================="
-printf "%-15s | %-16s | %-16s | %-16s | %-16s\n" \
-  "Client \\ Server" \
-  "cpp (:${PORTS[0]})" \
-  "go (:${PORTS[1]})" \
-  "rust (:${PORTS[2]})" \
-  "java (:${PORTS[3]})"
-echo "----------------+------------------+------------------+------------------+-----------------"
-
-for ci in 0 1 2 3; do
-  client="${LANGS[$ci]}"
-  cells=()
-  for si in 0 1 2 3; do
-    idx=$((ci * 4 + si))
-    cells+=("${CELL_STATUS[$idx]} (${CELL_MS[$idx]}ms)")
+if (( N > 4 )); then
+  echo "All $TOTAL_COUNT pairs run tars_ping and all 10 RPC methods."
+fi
+echo "$MATRIX Cross-Language Tars RPC Interop Results Matrix"
+printf "%-16s" "Client / Server"
+for ((i=0; i<N; i++)); do printf " | %-16s" "${LANGS[$i]}:${PORTS[$i]}"; done
+echo
+for ((ci=0; ci<M; ci++)); do
+  printf "%-16s" "${CLIENTS[$ci]}"
+  for ((si=0; si<N; si++)); do
+    idx=$((ci * N + si))
+    printf " | %-16s" "${CELL_STATUS[$idx]} (${CELL_MS[$idx]}ms)"
   done
-  printf "%-15s | %-16s | %-16s | %-16s | %-16s\n" \
-    "${client}" "${cells[0]}" "${cells[1]}" "${cells[2]}" "${cells[3]}"
+  echo
 done
 
 echo "======================================================================================="
@@ -336,9 +471,9 @@ echo "Summary: ${PASS_COUNT}/${TOTAL_COUNT} PASSED, ${FAIL_COUNT} FAILED (total:
 echo "Logs:    ${LOG_DIR}"
 echo "======================================================================================="
 
-if [[ "${PASS_COUNT}" -eq "${TOTAL_COUNT}" && "${FAIL_COUNT}" -eq 0 ]]; then
+if [[ "${PASS_COUNT}" -eq "${TOTAL_COUNT}" && "${FAIL_COUNT}" -eq 0 && "$behavior_status" -eq 0 && "$push_status" -eq 0 ]]; then
   exit 0
 fi
 
-echo "Server logs available in ${LOG_DIR}/{cpp,go,rust,java}-server.log" >&2
+echo "Server logs available in ${LOG_DIR}/*-server.log" >&2
 exit 1

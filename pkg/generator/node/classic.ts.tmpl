@@ -1,0 +1,172 @@
+const S = require("@tars/stream");
+const errors = require("@tars/rpc").error;
+
+function initial(f: any): any {
+    if (f.kind === "Struct") return new (f.type())();
+    if (f.kind === "Bytes") return new S.BinBuffer();
+    return f.type();
+}
+
+function read(input: any, f: any, tup: any): any {
+    if (!tup && f.kind === "Int64" && typeof f.type() === "string") {
+        // Compressed integers are returned as numbers even in string mode.
+        return String(input.readInt64(f.tag, f.required, f.type(), true));
+    }
+    const method = "read" + f.kind;
+    return tup ? input[method](f.name, f.type()) : input[method](f.tag, f.required, f.type());
+}
+
+function write(output: any, f: any, value: any, tup: any) {
+    if (!tup && f.kind === "Int64" && typeof f.type() === "string") {
+        if (typeof value === "number" && !Number.isSafeInteger(value)) {
+            throw new RangeError("Pass long fields as decimal strings");
+        }
+        output.writeInt64(f.tag, value, true);
+        return;
+    }
+    output["write" + f.kind](tup ? f.name : f.tag, value);
+}
+
+function plain(value: any) {
+    return value && value.toObject ? value.toObject() : value;
+}
+
+function structure(name: any, fields: any, keys: any): any {
+    const Type: any = class {
+        _classname = name;
+        constructor() {
+            for (const f of fields) (this as any)[f.name] = initial(f);
+        }
+        static _write(os: any, tag: any, value: any) { os.writeStruct(tag, value); }
+        static _read(is: any, tag: any, def: any) { return is.readStruct(tag, true, def); }
+        static _readFrom(is: any) {
+            const value = new Type();
+            for (const f of fields) value[f.name] = read(is, f, false);
+            return value;
+        }
+        static create(is: any) { return Type._readFrom(is); }
+        static new() { return new Type(); }
+        _writeTo(os: any) {
+            for (const f of fields) {
+                const value = (this as any)[f.name];
+                if (!f.required && !f.writeAlways && (value === undefined || value === null ||
+                    (typeof value !== "object" && value === f.type()))) continue;
+                write(os, f, value, false);
+            }
+        }
+        _equal(other: any) {
+            if (!keys.length) throw Error("missing key declaration");
+            return keys.every((k: any) => (this as any)[k] === other[k]);
+        }
+        _genKey() { return JSON.stringify(keys.map((k: any) => (this as any)[k])); }
+        toObject() {
+            const obj: any = {};
+            for (const f of fields) obj[f.name] = plain((this as any)[f.name]);
+            return obj;
+        }
+        readFromObject(obj: any) {
+            for (const f of fields) {
+                if (!Object.prototype.hasOwnProperty.call(obj, f.name)) continue;
+                const value = (this as any)[f.name];
+                if (value && value.readFromObject) value.readFromObject(obj[f.name]);
+                else (this as any)[f.name] = obj[f.name];
+            }
+            return this;
+        }
+        toBinBuffer() {
+            const os = new S.TarsOutputStream();
+            this._writeTo(os);
+            return os.getBinBuffer();
+        }
+    };
+    Type._classname = name;
+    return Type;
+}
+
+function isTup(version: any) {
+    return version === S.Tup.TUP_SIMPLE || version === S.Tup.TUP_COMPLEX;
+}
+
+function rpcError(data: any, cause: any) {
+    const error: any = new Error(cause ? cause.message : data.error.message);
+    error.name = cause ? "DECODE_ERROR" : "RPC_ERROR";
+    error.request = data.request;
+    error.response = {costtime: data.request.costtime, error: cause ?
+        {code: errors.CLIENT.DECODE_ERROR, message: cause.message} : data.error};
+    return error;
+}
+
+function proxy(ops: any): any {
+    const ProxyType: any = class {
+        _worker: any;
+        setPushCallback(callback: any) {
+            require("@tars/rpc").ServantProxy.prototype.setPushCallback.call(this, callback);
+        }
+        setTypedPushCallback(type: any, callback: any) {
+            this.setPushCallback((bytes: any) => callback(type.create(new S.TarsInputStream(new S.BinBuffer(bytes)))));
+        }
+        setTimeout(ms: any) { this._worker.timeout = ms; }
+        getTimeout() { return this._worker.timeout; }
+        setVersion(v: any) { this._worker.version = v; }
+        getVersion() { return this._worker.version; }
+    };
+    for (const op of ops) {
+        const meta = {name: op.name, return: op.ret ? op.ret.id : "void",
+            arguments: op.params.map((f: any) => ({name: f.name, class: f.id, direction: f.out ? "out" : "in"}))};
+        ProxyType[op.name] = meta;
+        ProxyType.prototype[op.name] = function (...args: any) {
+            const worker = this._worker;
+            const tup = isTup(worker.version);
+            const os = tup ? new S.UniAttribute() : new S.TarsOutputStream();
+            if (tup) os.tupVersion = worker.version;
+            let index = 0;
+            for (const f of op.params) if (!f.out) write(os, f, args[index++], tup);
+            const call = tup ? worker.tup_invoke(op.name, os, args[index], meta) :
+                worker.tars_invoke(op.name, os.getBinBuffer(), args[index], meta);
+            return call.then((data: any) => {
+                try {
+                    const input = tup ? data.response.tup : new S.TarsInputStream(data.response.sBuffer);
+                    const response: any = {costtime: data.request.costtime, arguments: {}};
+                    // A successful built-in ping may carry only the transport status.
+                    if (op.ret) response.return = !tup && op.name === "tars_ping" && data.response.sBuffer.length === 0
+                        ? 0 : read(input, op.ret, tup);
+                    for (const f of op.params) if (f.out) response.arguments[f.name] = read(input, f, tup);
+                    return {request: data.request, response};
+                } catch (err) { throw rpcError(data, err); }
+            }, (data: any) => { throw rpcError(data, null); });
+        };
+    }
+    return ProxyType;
+}
+
+function servant(ops: any): any {
+    return class {
+        initialize() {}
+        onDispatch(current: any, name: any, buffer: any) {
+            const op = ops.find((item: any) => item.name === name);
+            if (!op) return errors.SERVER.FUNC_NOT_FOUND;
+            const version = current.getRequestVersion();
+            const tup = isTup(version);
+            const json = version === S.Tup.JSON_VERSION;
+            const input = tup ? new S.UniAttribute() : json ?
+                JSON.parse(buffer.toNodeBuffer().toString()) : new S.TarsInputStream(buffer);
+            if (tup) { input.tupVersion = version; input.decode(buffer); }
+            const args = op.params.map((f: any) => f.out ? initial(f) : json ? input[f.name] : read(input, f, tup));
+            current.sendResponse = (...values: any) => {
+                const os = tup ? new S.UniAttribute() : json ? {} : new S.TarsOutputStream();
+                if (tup) os.tupVersion = version;
+                let index = 0;
+                for (const f of [op.ret, ...op.params]) {
+                    if (!f || (f.tag && !f.out)) continue;
+                    if (json) os[f.name || "tars_ret"] = plain(values[index++]);
+                    else write(os, f, values[index++], tup);
+                }
+                current.doResponse(tup ? os.encode() : json ?
+                    new S.BinBuffer(Buffer.from(JSON.stringify(os))) : os.getBinBuffer());
+            };
+            if (name === "tars_ping") current.sendResponse(0);
+            else (this as any)[name](current, ...args);
+            return errors.SUCCESS;
+        }
+    };
+}

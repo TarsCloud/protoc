@@ -97,6 +97,9 @@ func (c *GeneratorContext) WriteFile(relPath string, data []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if prior, ok := c.files[cleanPath]; ok && !bytes.Equal(prior, data) {
+		return fmt.Errorf("conflicting outputs for %q", cleanPath)
+	}
 	cp := make([]byte, len(data))
 	copy(cp, data)
 	c.files[cleanPath] = cp

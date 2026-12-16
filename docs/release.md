@@ -1,0 +1,31 @@
+# Install and release tarsc
+
+[中文](release.zh.md) · [Releases](https://github.com/TarsCloud/protoc/releases) · [Offline and project-pinned installs](distribution.md)
+
+These channels become available after the first stable release. Verify installation with `tarsc --version`.
+
+- **Homebrew** on macOS and Linux, Intel and ARM64. Run `brew tap tarscloud/tap` and `brew install tarscloud/tap/tarsc`. If prompted, review the [formula](https://github.com/TarsCloud/homebrew-tap/blob/main/Formula/tarsc.rb), then run `brew trust --formula tarscloud/tap/tarsc` and retry.
+- **Debian and Ubuntu** on amd64, arm64 and armhf. Install curl and GnuPG, then download and inspect the [APT setup script](../scripts/install-apt.sh). Verify the key fingerprint against `AF305210D15678E464353944F8970F70B81937DC`. It uses a dedicated Signed-By keyring and a flat repository hosted on the latest GitHub Release.
+- **Windows** on x64 and ARM64. After community approval run `winget install --id TarsCloud.Tarsc -e`. Use the matching ZIP while approval is pending.
+
+```sh
+curl -fL https://github.com/TarsCloud/protoc/releases/latest/download/install-apt.sh -o install-apt.sh
+less install-apt.sh
+sudo sh install-apt.sh
+# Subsequent upgrades
+sudo apt-get update && sudo apt-get install tarsc
+```
+
+## Maintainers
+
+Protect version tags and restrict the release environment to trusted `v*` tags. With a public TarsCloud/homebrew-tap repository on main, run `bash scripts/release/bootstrap.sh` once. Securely back up `~/.config/tarsc-release`. Configure a dedicated classic PAT with public_repo scope using `gh secret set WINGET_TOKEN --env release -R TarsCloud/protoc` following [Microsoft's instructions](https://github.com/microsoft/winget-create/blob/main/doc/token.md). Without it the manifests are included in the release and submission is skipped.
+
+After merging the complete workflow and compiler changes into TarsCloud/protoc, push a new stable tag such as `v2.0.0`. The [workflow](../.github/workflows/compat.yml) builds seven ZIPs, runs native and compatibility tests, validates the packages, signs the lock and APT index, and checks GitHub asset hashes before publishing. APT tracks Latest. Homebrew and WinGet run separately after publication. Copy the released lock into consumer repositories without rebuilding.
+
+To retry one channel, run `gh workflow run channels.yml --ref v2.0.0 -f channel=brew` or select `winget` after checking for an existing PR. Inspect failed drafts before retrying. Never move an existing tag. Publish fixes under a higher patch version.
+
+## WinGet review tracking
+
+After submission, the Actions summary and the `winget-catalog` deployment record contain the upstream PR link. The default branch checks active submissions every six hours. Author feedback, validation failures and unmerged closures create or update one Issue per version in this repository. Respond on the Microsoft PR. See [Microsoft's review labels](https://learn.microsoft.com/en-us/windows/package-manager/package/repository).
+
+After a merge, a Windows runner checks the exact version with `winget show`. A delay of 24 hours triggers an Issue. Verification closes the automated Issue and ends tracking. An unmerged closure stops polling until the PR is registered again. To register a missing or reopened PR, run `gh workflow run winget-review.yml --ref main -f pr=123456` with the Microsoft PR number. Omit the input to check all pending records immediately. The scheduled job needs no submission token.

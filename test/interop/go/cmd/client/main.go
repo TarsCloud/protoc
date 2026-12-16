@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+
 	"math"
 	"net"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/TarsCloud/TarsGo/tars"
 
@@ -959,6 +961,30 @@ func main() {
 
 	comm := tars.NewCommunicator()
 	client := interoptest.NewComplexServiceClient(obj, comm)
+	if os.Getenv("RPC_PUSH") == "1" {
+		received := make(chan interoptest.PushNotice, 1)
+		client.TarsSetPushCallback(interoptest.NewPushNoticePushCallback(func(msg *interoptest.PushNotice, err error) {
+			if err != nil {
+				panic(err)
+			}
+			received <- *msg
+		}))
+		req, out := makeLeafA(), interoptest.LeafDetail{}
+		req.IVal = 42
+		req.StrVal = "interop-push-probe"
+		if code, err := client.EchoScalars(&req, &out); err != nil || code != req.IVal {
+			panic(fmt.Sprintf("push probe: %v %d", err, code))
+		}
+		select {
+		case notice := <-received:
+			if notice.Seq != 42 || notice.Text != "push" {
+				panic("invalid push")
+			}
+		case <-time.After(3 * time.Second):
+			panic("missing push")
+		}
+		fmt.Println("RPC_PUSH_OK")
+	}
 
 	type testCase struct {
 		name string

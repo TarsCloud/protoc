@@ -12,35 +12,43 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/cpp"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/csharp"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/golang"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/java"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/kotlin"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/node"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/objc"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/php"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/python"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/rust"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/swift"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/generator/typescript"
+	"github.com/TarsCloud/protoc/internal/distribution"
+	"github.com/TarsCloud/protoc/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/generator/c"
+	"github.com/TarsCloud/protoc/pkg/generator/cpp"
+	"github.com/TarsCloud/protoc/pkg/generator/csharp"
+	"github.com/TarsCloud/protoc/pkg/generator/golang"
+	"github.com/TarsCloud/protoc/pkg/generator/java"
+	"github.com/TarsCloud/protoc/pkg/generator/kotlin"
+	"github.com/TarsCloud/protoc/pkg/generator/node"
+	"github.com/TarsCloud/protoc/pkg/generator/objc"
+	"github.com/TarsCloud/protoc/pkg/generator/php"
+	"github.com/TarsCloud/protoc/pkg/generator/python"
+	"github.com/TarsCloud/protoc/pkg/generator/rust"
+	"github.com/TarsCloud/protoc/pkg/generator/swift"
+	"github.com/TarsCloud/protoc/pkg/generator/typescript"
 )
 
-const (
-	VERSION   = "2.0.0"
-	BuildDate = "2026-04"
+var (
+	Version   = "2.0.0-dev"
+	Commit    = "unknown"
+	BuildDate = "unknown"
 )
 
 // NewCLI constructs the CommandLineInterface with all built-in language generators registered,
 // mirroring Google Protobuf's google::protobuf::compiler::ProtobufMain.
 func NewCLI() *compiler.CommandLineInterface {
-	cli := compiler.NewCommandLineInterface(VERSION, BuildDate)
+	cli := compiler.NewCommandLineInterface(Version, BuildDate+" ("+Commit+")")
 
 	cli.RegisterGenerator(golang.NewCodeGenerator())
 	cli.RegisterGenerator(java.NewCodeGenerator())
+	cli.RegisterGenerator(java.NewAndroidCodeGenerator())
+	cli.RegisterGenerator(c.NewCodeGenerator())
 	cli.RegisterGenerator(cpp.NewCodeGenerator())
 	cli.RegisterGenerator(python.NewCodeGenerator())
 	cli.RegisterGenerator(typescript.NewCodeGenerator())
@@ -56,5 +64,34 @@ func NewCLI() *compiler.CommandLineInterface {
 }
 
 func main() {
-	os.Exit(NewCLI().Run(os.Args[1:]))
+	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	argsForMerge := os.Args[1:]
+	mergeCommand := name == "tarsmerge"
+	if !mergeCommand && legacyTools[name] == "" && len(argsForMerge) > 0 && (argsForMerge[0] == "merge" || argsForMerge[0] == "--compat=tarsmerge") {
+		mergeCommand = true
+		argsForMerge = argsForMerge[1:]
+	}
+	if mergeCommand {
+		if err := merge(argsForMerge, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "tarsmerge:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && legacyTools[name] == "" {
+		switch os.Args[1] {
+		case "resolve", "install", "uninstall", "bundle", "share", "list", "use", "rollback", "upgrade", "check-update", "update-lock":
+			if err := distribution.Command(os.Args[1], os.Args[2:], Version); err != nil {
+				fmt.Fprintln(os.Stderr, "tarsc:", err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
+	args, err := compatArgs(name, os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(NewCLI().Run(args))
 }

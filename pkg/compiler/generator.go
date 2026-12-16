@@ -23,7 +23,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
 const (
@@ -50,6 +50,8 @@ type CodeGenerator interface {
 // GenerateRequest carries the parsed and semantically linked inputs plus options
 // for one code-generation invocation.
 type GenerateRequest struct {
+	// OutputTarget allows a generator to preserve existing package metadata.
+	OutputTarget string
 	// FileName is the canonical or virtual path of the input .tars file.
 	FileName string
 	// BaseName is the file stem without directory or extension.
@@ -220,4 +222,61 @@ func (f *FuncGenerator) Generate(req *GenerateRequest, ctx *GeneratorContext) er
 		return fmt.Errorf("generator %q has no GenerateFunc", f.LangName)
 	}
 	return f.GenerateFunc(req, ctx)
+}
+
+// ResolveLiteral follows visible IDL constants before a backend formats a
+// default value. Enum members and literals are returned unchanged.
+func (r *GenerateRequest) ResolveLiteral(namespace, value string) (string, error) {
+	if r.Pool == nil {
+		return value, nil
+	}
+	seen := make(map[*ast.Const]bool)
+	for {
+		c := r.Pool.lookupConst(r.File, namespace, value)
+		if c == nil {
+			return value, nil
+		}
+		if seen[c] {
+			return "", fmt.Errorf("cyclic constant reference %s in %s", value, namespace)
+		}
+		seen[c] = true
+		if ns, _, ok := strings.Cut(value, "::"); ok {
+			namespace = ns
+		}
+		value = c.Value
+	}
+}
+
+// ResolvedNamespace gives generators a private view of literal values without
+// rewriting the shared syntax tree used by subsequent output directives.
+func (r *GenerateRequest) ResolvedNamespace(ns *ast.Namespace) (*ast.Namespace, error) {
+	out := *ns
+	out.Consts = nil
+	for _, c := range ns.Consts {
+		value, err := r.ResolveLiteral(ns.Name, c.Value)
+		if err != nil {
+			return nil, err
+		}
+		copy := *c
+		copy.Value = value
+		out.Consts = append(out.Consts, &copy)
+	}
+	out.Structs = nil
+	for _, s := range ns.Structs {
+		model := *s
+		model.Fields = nil
+		for _, f := range s.Fields {
+			field := *f
+			if f.HasDefault {
+				value, err := r.ResolveLiteral(ns.Name, f.DefaultValue)
+				if err != nil {
+					return nil, err
+				}
+				field.DefaultValue = value
+			}
+			model.Fields = append(model.Fields, &field)
+		}
+		out.Structs = append(out.Structs, &model)
+	}
+	return &out, nil
 }

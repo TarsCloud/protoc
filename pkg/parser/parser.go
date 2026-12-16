@@ -20,8 +20,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/lexer"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/lexer"
 )
 
 // Parser parses Tars IDL files into an AST, resolving #include directives with cycle detection,

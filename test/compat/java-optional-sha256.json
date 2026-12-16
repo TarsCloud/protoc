@@ -1,0 +1,34 @@
+{
+  "tars/ConfigInfo.java": {
+    "reference": "4d639edc68cda9aed8f72e010a01908fe59ec5121d990a818de45c2f8e6c29ec",
+    "candidate": "1dcb56d239d6ac458001daa40e6ea3cc1caccc95e5476a8ec712b97611a5f868"
+  },
+  "tars/EndpointF.java": {
+    "reference": "7e1405a727bc7d38deef81d8d7e322a246424b048e709b6969a25d88d9ce5659",
+    "candidate": "53a25b1b5e5a5aca559ac5b9bab15b60275f85a40948964821594b9e2bbc61d8"
+  },
+  "tars/GetConfigListInfo.java": {
+    "reference": "9314c35db76f128e8dd51e5d96f46c1ef9b534c25da5560c90a077eb997f1fed",
+    "candidate": "185a7fe96f9f41271b7db45c26bd031fd1e8dac661a4ba1bb2e259818574db38"
+  },
+  "tars/LogInfo.java": {
+    "reference": "2dcc1701602b94d7a8c12bce3748d810a358645da05eef02d9d71f532997cf2d",
+    "candidate": "590e179aaecd8d63488be393c258c50d984f6641d2119ba4d12f83b39e45c6df"
+  },
+  "tars/ReportInfo.java": {
+    "reference": "962310a11bba32d9da8b1bab5270d8449e405cb8219004332dbd342b334eb9de",
+    "candidate": "2762f2fa56e94cb42f9391052af784b6ba2a45b8be3c893d3bad0ec042ab8e48"
+  },
+  "tars/ServerInfo.java": {
+    "reference": "26e7e055134b362fbf0f59655045f99cebc5a7b7411781a0ab18fce1d2505db6",
+    "candidate": "bbc35a5ae3e5abb2eef83e67feb8fe5c5c30a59e179ccbc3d4bfefe3f22f072a"
+  },
+  "tars/StatMicMsgHead.java": {
+    "reference": "a59cb5f07d35d68804beb1db3d073a8608e8731bb428e43be61e06e4d3630c52",
+    "candidate": "25fdc17b2aa1d133b411af13672d462ec189f4fd86c74e75227347cadd0b7ac1"
+  },
+  "tars/StatPropMsgHead.java": {
+    "reference": "2094d2594da30c89b1302ce998bc394841c86009df19bcfc718a50635dcf98b5",
+    "candidate": "d69d5a4076bc8730d1f06eb77afba9bd42cc949f8bd3d67b1770ab805ab7996b"
+  }
+}

@@ -1,0 +1,6 @@
+cpp TarsCloud/TarsCpp 7dc4f29bdd53a13b169da27003b0b81a49598fc6
+cpp/servant/protocol TarsCloud/TarsProtocol a35c297d7fc2ece47428d661a2834a5a3521e5a0
+go TarsCloud/TarsGo 03fd9f416567a321df57c6a7930cf56964412ef9
+java TarsCloud/TarsJava 6792788f1b955aa57d2ca4ab3452988fd89e5d00
+rust TarsCloud/TarsRust 9503708ec7769e708b1b728c2e4651ca34688e8c
+tup TarsCloud/TarsTup 0ee48eae9ca7321e81991a8222e57d6e7c07906d

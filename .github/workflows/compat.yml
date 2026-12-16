@@ -1,0 +1,264 @@
+name: Tars compiler compatibility
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_version:
+        description: Optional stable version for an unsigned rehearsal on a branch
+        type: string
+        default: ''
+      draft_release:
+        description: Sign a tested version tag and create a draft release
+        type: boolean
+        default: false
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'build.sh'
+      - 'scripts/**'
+      - 'integration/**'
+      - 'cmd/**'
+      - 'compat/**'
+      - 'internal/**'
+      - 'pkg/**'
+      - 'test/**'
+      - 'go.*'
+      - '.github/workflows/*.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: go test ./...
+      - run: bash test/compat/test_signed_release.sh
+      - run: bash test/compat/test_publish.sh
+      - run: python3 test/compat/test_winget_review.py
+      - name: Build one candidate for all tests
+        env:
+          TARSC_PUBLIC_KEY: ${{ vars.TARSC_PUBLIC_KEY }}
+          DRAFT: ${{ inputs.draft_release }}
+          PREVIEW: ${{ inputs.candidate_version }}
+        run: |
+          if [[ "$DRAFT" == true || "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_TYPE" = tag
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            test -n "$TARSC_PUBLIC_KEY"
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            TARSC_BUILD_DATE=$(date -u -d "@$(git log -1 --format=%ct)" +%Y-%m-%dT%H:%M:%SZ)
+            export TARSC_BUILD_DATE
+            export TARSC_VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "$PREVIEW" ]]; then
+            [[ "$PREVIEW" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            export TARSC_VERSION="$PREVIEW"
+          fi
+          bash build.sh dist
+          (cd dist && sha256sum -c checksums.txt && sha256sum -c tarsc-sdk.sha256 && sha256sum -c tarsc-compat.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarsc-candidate
+          path: |
+            dist/*.zip
+            dist/scripts/install-tarsc.*
+            dist/checksums.txt
+            dist/tarsc.lock
+            dist/tarsc-sdk.tar.gz
+            dist/tarsc-sdk.sha256
+            dist/tarsc-compat.tar.gz
+            dist/tarsc-compat.sha256
+
+  native:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, host: darwin-arm64}
+          - {runner: macos-15-intel, host: darwin-amd64}
+          - {runner: ubuntu-24.04, host: linux-amd64}
+          - {runner: ubuntu-24.04-arm, host: linux-arm64}
+          - {runner: windows-2025, host: windows-amd64}
+          - {runner: windows-11-arm, host: windows-arm64}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarsc-candidate
+          path: dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify host, cache, install, generation and uninstall
+        env:
+          EXPECTED_HOST: ${{ matrix.host }}
+        run: python test/compat/test_distribution.py dist
+      - name: Test script installation and cache reuse
+        run: python test/compat/test_bootstrap.py dist
+
+  baseline:
+    needs: candidate
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: protoc
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Fetch locked runtimes including TarsProtocol
+        run: |
+          while read -r path repo sha; do
+            git init -q "$path"
+            git -C "$path" fetch --no-tags --depth=1 "https://github.com/$repo.git" "$sha"
+            git -C "$path" checkout -q --detach "$sha"
+          done < protoc/test/compat/runtimes.lock
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarsc-candidate
+          path: dist
+      - name: Test compiler and resolve candidate
+        working-directory: protoc
+        run: |
+          go test ./...
+          bash test/compat/test-env.sh
+          go build -o ../dist/tarsc ./cmd/tarsc
+          compiler=$(TARSC_OFFLINE=1 ../dist/tarsc resolve --lock ../dist/tarsc.lock --assets ../dist)
+          echo "TARSC_EXECUTABLE=$compiler" >> "$GITHUB_ENV"
+      - name: Build pinned reference tools and runtimes
+        run: |
+          cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release -DTARS_SSL=OFF -DTARS_MYSQL=OFF -DTARS_GZIP=OFF -DONLY_LIB=ON
+          cmake --build cpp/build --target tarsservant --parallel 3
+          (cd java && ./gradlew :examples:tars-native-server:installDist)
+          cargo --version
+      - name: Cross-check 4x4 codec matrix with packaged compiler
+        working-directory: protoc
+        run: |
+          bash build.sh test-codec --langs=cpp,go,java,rust
+          bash build.sh test-codec --langs=go --go-classic --case=BIN-18
+      - name: Run Apple models and check independent legacy tools
+        run: |
+          cmake --build cpp/build --target tars2c tars2cs tars2oc tars2case tarsmerge --parallel 3
+          (cd dist && shasum -a 256 -c tarsc-compat.sha256 && tar xzf tarsc-compat.tar.gz)
+          cmake -S dist/cpp -B compat-build -DTARS_VERSION=3.0.24 \
+            -DTARSUTIL_INCLUDE_DIR="$PWD/cpp/util/include" -DTARSTUP_INCLUDE_DIR="$PWD/cpp/servant" \
+            -DTARSUTIL_LIBRARY="$PWD/cpp/build/lib/libtarsutil.a"
+          cmake --build compat-build --parallel 3
+          bash protoc/test/compat/p6/compare.sh cpp/build/bin compat-build/bin
+          LEGACY_TARS2C="$PWD/cpp/build/bin/tars2c" bash protoc/test/compat/p6/c-codec.sh
+          bash protoc/test/compat/p6/run.sh apple
+          ANDROID_TEST_CP="$PWD/java/examples/tars-native-server/build/install/tars-native-server/lib/*" bash protoc/test/compat/p6/run.sh legacy
+      - name: Exercise isolated Gradle and Cargo consumers
+        run: GRADLE="$PWD/java/gradlew" bash protoc/test/compat/test_consumers.sh dist
+      - name: Compare generated outputs
+        run: python3 protoc/test/compat/baseline.py --compiler "$TARSC_EXECUTABLE"
+      - name: Compile protocol headers and compare C++ callbacks
+        run: bash protoc/test/compat/test_cpp.sh
+      - name: Swap old and new clients for C++, Java and Rust
+        shell: bash
+        run: python3 -Bu protoc/test/compat/test_mixed.py 2>&1 | tee protoc/test/compat/.logs/mixed.log
+      - name: Compare source and packaged RPC matrices
+        run: |
+          cd protoc/test/interop
+          env -u TARSC_EXECUTABLE bash run_4x4.sh
+          mv .logs .source-logs
+          bash run_4x4.sh
+          diff <(cut -f1-3 .source-logs/matrix.tsv) <(cut -f1-3 .logs/matrix.tsv)
+          python3 -c 'import json; assert json.load(open("../compat/.logs/baseline.json"))["tools"]["tarsc"] in open(".logs/compiler.log").read()'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compiler-compatibility
+          include-hidden-files: true
+          path: |
+            protoc/test/compat/.logs/
+            protoc/test/interop/.logs/
+            protoc/test/interop/.source-logs/
+
+  release:
+    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.draft_release)
+    concurrency: tarsc-release
+    needs: [candidate, native, baseline]
+    environment: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tarsc-candidate
+          path: dist
+      - name: Verify the tested assets and build signer
+        run: |
+          (cd dist && sha256sum -c checksums.txt && sha256sum -c tarsc-sdk.sha256 && sha256sum -c tarsc-compat.sha256)
+          test "$(jq -r .commit dist/tarsc.lock)" = "$(git rev-parse HEAD)"
+          test "v$(jq -r .version dist/tarsc.lock)" = "$GITHUB_REF_NAME"
+          go build -o "$RUNNER_TEMP/sign-lock" ./cmd/sign-lock
+      - name: Package the verified executables
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev python3-jsonschema python3-yaml
+          python3 scripts/release/packages.py dist release
+          ruby -c release/tarsc.rb
+          unzip -t release/winget.zip
+          schemas=https://raw.githubusercontent.com/microsoft/winget-cli/6fbe43b96503c669dbc4640806d6ef0067f65754/schemas/JSON/manifests/v1.10.0
+          for kind in installer defaultLocale version; do
+            name=manifest.$kind.1.10.0.json
+            curl --retry 3 -fsSL "$schemas/$name" -o "$RUNNER_TEMP/$name"
+          done
+          /usr/bin/python3 -B scripts/release/validate-winget.py release "$RUNNER_TEMP"
+      - name: Sign and check the embedded public key
+        env:
+          SEED: ${{ secrets.TARSC_SIGNING_SEED }}
+          PUBLIC_KEY: ${{ vars.TARSC_PUBLIC_KEY }}
+        run: |
+          key=$(printf '%s' "$SEED" | "$RUNNER_TEMP/sign-lock" release/tarsc.lock)
+          test "$key" = "${PUBLIC_KEY,,}"
+      - name: Sign the flat APT repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_KEY_FINGERPRINT: ${{ vars.APT_KEY_FINGERPRINT }}
+        run: bash scripts/release/apt.sh release
+      - name: Check APT resolution and run the packaged compiler
+        run: bash scripts/release/test-apt.sh release
+      - name: Verify uploaded assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ inputs.draft_release }}
+        run: bash scripts/release/publish.sh release
+
+  channels:
+    permissions:
+      contents: read
+      deployments: write
+      issues: write
+    if: github.event_name == 'push'
+    needs: release
+    uses: ./.github/workflows/channels.yml

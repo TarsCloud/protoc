@@ -18,13 +18,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
 // Generator generates Objective-C code
 type Generator struct {
-	baseDir string
+	baseDir    string
+	prefix     string
+	modelsOnly bool
 }
 
 // NewGenerator creates a new Objective-C generator
@@ -40,8 +42,13 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangDescription: "Objective-C 代码",
 		LangFileExt:     ".h/.m",
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			if req.Option("compat", "") == "tars2oc" {
+				return generateV2(req, ctx)
+			}
 			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+				g := NewGenerator(tmpDir)
+				g.modelsOnly = req.BoolOption("models_only", false)
+				return g.Generate(req.Document, req.BaseName)
 			})
 		},
 	}
@@ -50,6 +57,7 @@ func NewCodeGenerator() compiler.CodeGenerator {
 // Generate generates Objective-C code for the document
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 	for _, ns := range doc.Namespaces {
+		g.prefix = ns.Name
 		if err := g.generateHeader(doc, ns, baseName); err != nil {
 			return err
 		}
@@ -69,7 +77,9 @@ func (g *Generator) generateHeader(doc *ast.Document, ns *ast.Namespace, baseNam
 	sb.WriteString("// DO NOT EDIT!\n\n")
 
 	sb.WriteString("#import <Foundation/Foundation.h>\n")
-	sb.WriteString("#import \"TarsObject.h\"\n\n")
+	if !g.modelsOnly {
+		sb.WriteString("#import \"TarsObject.h\"\n\n")
+	}
 
 	sb.WriteString("NS_ASSUME_NONNULL_BEGIN\n\n")
 
@@ -94,9 +104,11 @@ func (g *Generator) generateHeader(doc *ast.Document, ns *ast.Namespace, baseNam
 	}
 
 	// Generate interfaces
-	for _, iface := range ns.Interfaces {
-		sb.WriteString(g.generateInterfaceHeader(iface, prefix))
-		sb.WriteString("\n")
+	if !g.modelsOnly {
+		for _, iface := range ns.Interfaces {
+			sb.WriteString(g.generateInterfaceHeader(iface, prefix))
+			sb.WriteString("\n")
+		}
 	}
 
 	sb.WriteString("NS_ASSUME_NONNULL_END\n")
@@ -127,9 +139,11 @@ func (g *Generator) generateImplementation(doc *ast.Document, ns *ast.Namespace,
 	}
 
 	// Generate interface implementations
-	for _, iface := range ns.Interfaces {
-		sb.WriteString(g.generateInterfaceImpl(iface, prefix))
-		sb.WriteString("\n")
+	if !g.modelsOnly {
+		for _, iface := range ns.Interfaces {
+			sb.WriteString(g.generateInterfaceImpl(iface, prefix))
+			sb.WriteString("\n")
+		}
 	}
 
 	// Write file
@@ -152,7 +166,11 @@ func (g *Generator) generateEnumHeader(e *ast.Enum, prefix string) string {
 func (g *Generator) generateStructHeader(s *ast.Struct, prefix string) string {
 	var sb strings.Builder
 
-	sb.WriteString(fmt.Sprintf("@interface %s%s : TarsObject\n\n", prefix, s.Name))
+	base := "TarsObject"
+	if g.modelsOnly {
+		base = "NSObject"
+	}
+	fmt.Fprintf(&sb, "@interface %s%s : %s\n\n", prefix, s.Name, base)
 
 	// Properties
 	for _, f := range s.Fields {
@@ -183,6 +201,11 @@ func (g *Generator) generateStructImpl(s *ast.Struct, prefix string) string {
 	sb.WriteString("    }\n")
 	sb.WriteString("    return self;\n")
 	sb.WriteString("}\n\n")
+
+	if g.modelsOnly {
+		sb.WriteString("@end\n")
+		return sb.String()
+	}
 
 	// __encode method
 	sb.WriteString("- (void)__encode:(TarsOutputStream *)os {\n")
@@ -313,6 +336,9 @@ func (g *Generator) toObjcType(t ast.Type) string {
 		case ast.KindBool:
 			return "BOOL"
 		case ast.KindByte:
+			if v.IsUnsigned {
+				return "uint8_t"
+			}
 			return "int8_t"
 		case ast.KindShort:
 			if v.IsUnsigned {
@@ -344,12 +370,25 @@ func (g *Generator) toObjcType(t ast.Type) string {
 	case *ast.MapType:
 		return "NSDictionary *"
 	case *ast.CustomType:
-		return v.TypeName_ + " *"
+		if v.ResolvedEnum != nil {
+			return g.customName(v)
+		}
+		return g.customName(v) + " *"
 	}
 	return "id"
 }
 
+func (g *Generator) customName(t *ast.CustomType) string {
+	if t.Namespace != "" {
+		return t.Namespace + t.TypeName_
+	}
+	return g.prefix + t.TypeName_
+}
+
 func (g *Generator) getPropertyAttr(t ast.Type) string {
+	if v, ok := t.(*ast.CustomType); ok && v.ResolvedEnum != nil {
+		return "assign"
+	}
 	switch v := t.(type) {
 	case *ast.BuiltinType:
 		switch v.Kind {
@@ -366,6 +405,17 @@ func (g *Generator) getPropertyAttr(t ast.Type) string {
 
 func (g *Generator) getObjcDefault(f *ast.Field) string {
 	if f.HasDefault && f.DefaultValue != "" {
+		if f.Type.TypeName() == "string" {
+			return "@" + f.DefaultValue
+		}
+		if v, ok := f.Type.(*ast.CustomType); ok && v.ResolvedEnum != nil {
+			parts := strings.Split(f.DefaultValue, "::")
+			for _, m := range v.ResolvedEnum.Members {
+				if m.Name == parts[len(parts)-1] {
+					return g.customName(v) + m.Name
+				}
+			}
+		}
 		return f.DefaultValue
 	}
 	return g.getTypeDefaultValue(f.Type)
@@ -389,11 +439,17 @@ func (g *Generator) getTypeDefaultValue(t ast.Type) string {
 			return "0.0"
 		}
 	case *ast.VectorType:
+		if g.toObjcType(v) == "NSData *" {
+			return "[NSData data]"
+		}
 		return "@[]"
 	case *ast.MapType:
 		return "@{}"
 	case *ast.CustomType:
-		return fmt.Sprintf("[[%s alloc] init]", v.TypeName_)
+		if v.ResolvedEnum != nil {
+			return "0"
+		}
+		return fmt.Sprintf("[[%s alloc] init]", g.customName(v))
 	}
 	return "nil"
 }

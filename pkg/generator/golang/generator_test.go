@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/parser"
+	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
 func TestGenerateTarsGoProxyAndDispatch(t *testing.T) {
@@ -67,6 +67,8 @@ module DemoApp
 		"Status_STATUS_ERR Status = 2",
 		"st.Status = Status_STATUS_OK",
 		"st.Count = 42",
+		"*st = Payload{}\n\tst.ResetDefault()",
+		"*st = Item{}\n\t\tst.ResetDefault()",
 		"WriteBlock(buf *codec.Buffer, tag byte) error",
 		"ReadBlock(readBuf *codec.Reader, tag byte, require bool) error",
 		"buf.WriteHead(codec.SimpleList, 2)",

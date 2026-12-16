@@ -1,7 +1,19 @@
-# tarsc-go
+# Tars IDL compiler (tarsc)
 
-Tars IDL Compiler written in Go — compiles `.tars` files into source code for 12
-built-in target languages (plus external plugins), built on a Google Protobuf
+[Homebrew, APT, WinGet and automatic releases](docs/release.md)
+
+[中文](README.zh.md) · [Candidate installation and legacy CLI limits](docs/distribution.md) · [Migration and rollback (preview)](docs/migration.md) · [Codec conformance tests (Chinese)](test/conformance/README.md)
+
+[Building and using the C++ compatibility tools](docs/other-tools.md)
+
+Use `tarsc --android_out=client:gen test/compat/p6/Sample.tars` for a lightweight Android RPC client.
+
+[C, C#, Objective-C and Android codecs](docs/other-tools.md) · `tarsc --android_out=gen test/compat/p6/Sample.tars` generates model classes without RPC stubs.
+
+Verify and extract the host ZIP, then run `./tarsc install --prefix "$HOME/.local"`. Installation, lock resolution and SDK assembly are built into the same executable without Python. See [installation and removal](docs/distribution.md).
+
+Tars IDL Compiler written in Go — compiles `.tars` files into source code for 14
+built-in targets (plus external plugins), built on a Google Protobuf
 (`protoc`)-style compiler architecture.
 
 ## Overview
@@ -88,6 +100,8 @@ tarsc [options] [@argfile] <tars files...>
 | `--descriptor_set_in=<file>` | Load `FileDescriptorSet` JSON instead of parsing `.tars` source files (repeatable) |
 | `--include_imports` | Include transitive `#include` files in `--descriptor_set_out` |
 | `--include_source_info` | Preserve source spans and comments in `--descriptor_set_out` |
+| `--manifest_out=<file>` | Write the generated code paths to a JSON manifest |
+| `--compat=<tool>` | Select a legacy argument adapter as the first option (preview) |
 | `--dependency_out=<file>` | Emit a Makefile-format dependency file listing primary and transitive `#include` inputs |
 | `@<argfile>` | Expand CLI arguments from a response file (supports quoting and nested `@argfile` with cycle detection) |
 | `--print_free_tags` | Print unused field tag ranges for every `struct` in the input files |
@@ -227,22 +241,22 @@ module MyModule
 
 ## What Each Generator Produces
 
-All generators produce type definitions (struct / enum / const). On top of that:
+The table describes generator features. See the [tested runtime matrix and limitations](docs/distribution.md) before migrating.
 
 | Language     | Client (Prx) | Server (Servant) | Async / Coroutines | Notes                                                                 |
 |--------------|:------------:|:----------------:|:------------------:|-----------------------------------------------------------------------|
 | Go           | ✓            | ✓                | ✓                  | One `.go` file per namespace; `--go_opt=module=<prefix>` for includes |
 | Java         | ✓            | ✓                | ✓                  | TarsJava 2.0 zero-reflection static RPC; one `.java` file per type    |
 | Kotlin       | ✓            | ✓                | ✓ (Coroutines)     | TarsJava 2.0 JVM interop: `data class`, `Prx`/`PrxProxy`/`Callback`, `suspend fun <op>Async`, `Servant`/`ServantDispatcher` |
-| C++          | ✓            | ✓                | ✓                  | TarsCpp `.h` header (merges namespaces per `.tars` file cleanly)      |
-| Python       | ✓            | ✓                | ✓                  | Single module file                                                    |
+| C++          | ✓ | ✓ | ✓ | Callback and Promise declarations covered by the C++ fixture |
+| Python       | ✓ | ✓ | ✓ | TarsPython kernel, synchronous calls and async callbacks |
 | TypeScript   | ✓            | ✓                | —                  | Splits into `types.ts`, `client.ts`, `server.ts`, `index.ts`          |
-| Swift        | ✓            | ✓                | ✓                  | Swift `async`/`await` based                                           |
+| Swift | Generated | Generated | Generated | Foundation Codable models tested. RPC requires TarsKit |
 | Rust         | ✓            | ✓                | ✓ (`async_trait`)  | Full `tars-rs` async `Proxy`, `Servant`, and zero-dep JSON v5 codec   |
-| C#           | ✓            | ✓                | ✓                  | Single `.cs` file                                                     |
-| Node.js      | ✓            | ✓                | —                  | Single `.js` file                                                     |
-| PHP          | ✓            | ✓                | —                  | Single `.php` file                                                    |
-| Objective-C  | ✓            | ✓                | —                  | `.h` + `.m` pair                                                      |
+| C# | Local | Local | Task | Per-module codec, proxy and servant. Network transport supplied by caller |
+| Node.js      | ✓            | ✓                | —                  | tars2node mode generates CommonJS proxies, servants or shared types                                                     |
+| PHP          | ✓            | ✓                | —                  | Composer mode generates PSR-4 classes and Servant.php                                                    |
+| Objective-C | Stub | Protocol | — | Foundation models tested. RPC remains unverified |
 
 ### Rust Generator Status
 
@@ -263,7 +277,13 @@ emits complete, compile-ready code targeting the **`tars-rs` / `TarsRust`** work
   JSON v5 (`consts::JSON_VERSION = 5`) without requiring `serde` or `serde_json` in the
   consumer's `Cargo.toml`.
 
-## 4x4 Cross-Language Interop Test Suite (`test/interop/`)
+## Cross-Language Interop Test Suite (`test/interop/`)
+
+Run `./build.sh test-interop --extended` for the [8×8 RPC matrix](test/interop/extended/README.md). Python, PHP, Node.js and TypeScript participate as both clients and servers. All 64 directions run ping and the ten business methods. Add `--kotlin` for Kotlin/JVM on both sides (9×9), or `--kotlin --android` to include an Android ART client as well (10×9).
+
+Use `--push` for [server-initiated notifications](test/interop/PUSH.md). Each pair exchanges a typed notification and its ordinary RPC response on one TCP connection. A separate Go test interleaves 32 pushes with 32 replies per server, then exercises ping, reconnect, explicit resubscription and unsubscribe.
+
+Append `--behavior` to exercise generated Go proxies against each selected server. Six checks per server cover business and transport errors, unknown methods, late responses, one-way calls, out-of-order replies and schema evolution. The nine-server run writes 54 results to `test/interop/.logs/behavior.tsv` separately from the normal client matrix. Local dispatch, schema and optional field checks appear in `behavior.log`.
 
 `test/interop/` defines a 3-level nested, 10-RPC cross-language interoperability suite
 across **C++ (`TarsCpp`)**, **Go (`TarsGo`)**, **Rust (`TarsRust`)**, and **Java (`TarsJava 2.0`)**
@@ -280,13 +300,14 @@ across **C++ (`TarsCpp`)**, **Go (`TarsGo`)**, **Rust (`TarsRust`)**, and **Java
 - **Ports**: C++ `:19101`, Go `:19102`, Rust `:19103`, Java `:19104`
   (servant `InteropTest.ComplexServer.ComplexObj`).
 
-Run the full 4x4 build and 16-pair matrix:
+Prepare the [pinned runtimes and baseline](test/compat/README.md)
+([中文](test/compat/README.zh.md)) before running the matrix:
 
 ```bash
 ./test/interop/run_4x4.sh
 ```
 
-`run_4x4.sh` builds `tarsc`, runs `build.sh` for all four languages, starts all four
+`run_4x4.sh` uses `TARSC_EXECUTABLE` or `TARSC_BIN` when supplied, otherwise builds `tarsc`. It runs `build.sh` for all four languages, starts all four
 standalone servers (logging to `test/interop/.logs/`), waits for TCP readiness on ports
 `19101`–`19104`, executes all 16 `client -> server` runs, prints a 4x4 PASS/FAIL matrix
 with timings, and cleans up all server processes on exit.
@@ -294,10 +315,10 @@ with timings, and cleans up all server processes on exit.
 ## Project Structure
 
 ```text
-tarsc-go/
+protoc/
 ├── cmd/tarsc/
-│   ├── main.go              # CLI entry point registering all 12 built-in generators
-│   └── main_test.go         # End-to-end CLI tests across all 12 languages
+│   ├── main.go              # CLI entry point registering all 14 built-in generators
+│   └── main_test.go         # End-to-end CLI tests across all 14 targets
 ├── pkg/
 │   ├── ast/                 # AST nodes, SourceSpan, doc comments, resolved type links
 │   ├── lexer/               # Lexical analyzer with spans & comment capture
@@ -324,7 +345,7 @@ tarsc-go/
 │       ├── common.tars      # Shared cross-module interop IDL
 │       ├── complex.tars     # 3-level, 10-RPC interop IDL
 │       ├── INTEROP_PLAN.md  # Deterministic 4x4 interop spec
-│       ├── run_4x4.sh       # 4x4 build & 16-pair matrix test runner
+│       ├── run_4x4.sh       # RPC runner for 4×4, 8×8 and extra client rows
 │       ├── cpp/             # TarsCpp interop server & client
 │       ├── go/              # TarsGo interop server & client
 │       ├── rust/            # TarsRust interop server & client
@@ -342,3 +363,9 @@ Pull requests are welcome. When adding or extending a generator, please update t
 tables in [Supported Languages](#supported-languages) and
 [What Each Generator Produces](#what-each-generator-produces) so the README keeps
 reflecting reality.
+
+Use `--compat=tars2go` for existing TarsGo layouts and `--compat=tars2py --dir=Test` for flat Python output. See the [Go and Python RPC checks](test/compat/README.md).
+
+Use `--compat=tars2node --client` for Node projects. Add `--ts` for TypeScript. PHP projects retain the Composer entry point. See [P5 checks](test/compat/README.md).
+
+[C#, Swift, Objective-C and independent tools (preview)](docs/other-tools.md)

@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
 // emitJsonHelperModule writes a compact, zero-dependency internal JSON codec

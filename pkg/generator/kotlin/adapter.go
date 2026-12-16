@@ -14,7 +14,7 @@ package kotlin
 import (
 	"fmt"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
 // NewCodeGenerator returns a compiler.CodeGenerator for Kotlin (TarsJava 2.0 JVM interop).

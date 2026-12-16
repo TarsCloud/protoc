@@ -18,14 +18,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
 // Generator generates Swift code
 type Generator struct {
-	baseDir string
-	enums   map[string]bool
+	baseDir    string
+	modelsOnly bool
+	codecOnly  bool
+	enums      map[string]bool
 }
 
 // NewGenerator creates a new Swift generator
@@ -44,7 +46,13 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangFileExt:     ".swift",
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
 			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+				g := NewGenerator(tmpDir)
+				g.modelsOnly = req.BoolOption("models_only", false)
+				g.codecOnly = req.BoolOption("codec_only", false)
+				if g.codecOnly && g.modelsOnly {
+					return fmt.Errorf("codec_only and models_only are mutually exclusive")
+				}
+				return g.Generate(req.Document, req.BaseName)
 			})
 		},
 	}
@@ -81,7 +89,7 @@ func (g *Generator) generateNamespace(ns *ast.Namespace, baseName string) error 
 	}
 
 	// Generate client file
-	if len(ns.Interfaces) > 0 {
+	if !g.modelsOnly && !g.codecOnly && len(ns.Interfaces) > 0 {
 		if err := g.generateClientFile(ns, baseName); err != nil {
 			return err
 		}
@@ -99,7 +107,11 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 
 	g.printHeader(&sb)
 
-	sb.WriteString("import Foundation\nimport TarsKit\n\n")
+	sb.WriteString("import Foundation\n")
+	if !g.modelsOnly {
+		sb.WriteString("import TarsKit\n")
+	}
+	sb.WriteString("\n")
 
 	// Module/Namespace as enum (Swift pattern for namespacing)
 	sb.WriteString(fmt.Sprintf("// MARK: - %s Types\n\n", ns.Name))
@@ -129,6 +141,13 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 	if len(ns.Structs) > 0 {
 		sb.WriteString("// MARK: - Structs\n\n")
 		for _, s := range ns.Structs {
+			if g.codecOnly {
+				for _, f := range s.Fields {
+					if _, ok := f.Type.(*ast.BuiltinType); !ok && g.toSwiftType(f.Type) != "Data" {
+						return fmt.Errorf("Swift codec_only supports scalar and vector<byte> fields, unsupported field %s.%s", s.Name, f.Name)
+					}
+				}
+			}
 			g.generateStruct(&sb, s, ns)
 			sb.WriteString("\n")
 		}
@@ -140,7 +159,11 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 		return err
 	}
 
-	filePath := filepath.Join(dir, ns.Name+"Types.swift")
+	name := ns.Name
+	if g.codecOnly {
+		name = baseName
+	}
+	filePath := filepath.Join(dir, name+"Types.swift")
 	return os.WriteFile(filePath, []byte(sb.String()), 0644)
 }
 
@@ -215,7 +238,19 @@ func (g *Generator) generateEnum(sb *strings.Builder, e *ast.Enum) {
 
 func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.Namespace) {
 	// Generate struct
-	sb.WriteString(fmt.Sprintf("public struct %s: Codable, TarsSerializable {\n", s.Name))
+	protocols := "Codable"
+	if !g.modelsOnly {
+		protocols += ", TarsSerializable"
+	}
+	fmt.Fprintf(sb, "public struct %s: %s {\n", s.Name, protocols)
+	if (g.modelsOnly || g.codecOnly) && len(s.Fields) == 0 {
+		sb.WriteString("    public init() {}\n")
+		if g.codecOnly {
+			sb.WriteString("    public func writeTo(_ os: TarsOutputStream) throws {}\n    public mutating func readFrom(_ input: TarsInputStream) throws {}\n")
+		}
+		sb.WriteString("}\n")
+		return
+	}
 
 	// Properties
 	for _, f := range s.Fields {
@@ -224,7 +259,7 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 			swiftType += "?"
 		}
 		defaultVal := ""
-		if f.IsRequired {
+		if f.IsRequired || g.codecDefault(f) {
 			defaultVal = fmt.Sprintf(" = %s", g.getDefaultValue(f))
 		}
 		sb.WriteString(fmt.Sprintf("    public var %s: %s%s\n", lowerFirst(f.Name), swiftType, defaultVal))
@@ -249,6 +284,9 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 		if !f.IsRequired {
 			swiftType += "?"
 			defaultVal = " = nil"
+			if g.codecDefault(f) {
+				defaultVal = " = " + g.getDefaultValue(f)
+			}
 		} else {
 			defaultVal = fmt.Sprintf(" = %s", g.getDefaultValue(f))
 		}
@@ -264,6 +302,11 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 	}
 	sb.WriteString("    }\n\n")
 
+	if g.modelsOnly {
+		sb.WriteString("}\n")
+		return
+	}
+
 	// TarsSerializable protocol
 	sb.WriteString("    // MARK: - TarsSerializable\n\n")
 
@@ -272,7 +315,11 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 	for _, f := range s.Fields {
 		fieldName := lowerFirst(f.Name)
 		if !f.IsRequired {
-			sb.WriteString(fmt.Sprintf("        if let %s = %s {\n", fieldName, fieldName))
+			condition := ""
+			if g.codecDefault(f) {
+				condition = ", " + fieldName + " != " + g.getDefaultValue(f)
+			}
+			sb.WriteString(fmt.Sprintf("        if let %s = %s%s {\n", fieldName, fieldName, condition))
 			sb.WriteString(fmt.Sprintf("            try os.write(%s, tag: %d)\n", fieldName, f.Tag))
 			sb.WriteString("        }\n")
 		} else {
@@ -285,7 +332,15 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 	sb.WriteString("    public mutating func readFrom(_ is: TarsInputStream) throws {\n")
 	for _, f := range s.Fields {
 		fieldName := lowerFirst(f.Name)
-		if !f.IsRequired {
+		if g.codecDefault(f) {
+			fmt.Fprintf(sb, "        %s = try `is`.readOptional(tag: %d) ?? %s\n", fieldName, f.Tag, g.getDefaultValue(f))
+		} else if g.codecOnly {
+			method := "read"
+			if !f.IsRequired {
+				method = "readOptional"
+			}
+			fmt.Fprintf(sb, "        %s = try `is`.%s(tag: %d)\n", fieldName, method, f.Tag)
+		} else if !f.IsRequired {
 			sb.WriteString(fmt.Sprintf("        %s = try `is`.read(tag: %d, required: false)\n", fieldName, f.Tag))
 		} else {
 			sb.WriteString(fmt.Sprintf("        %s = try `is`.read(tag: %d, required: true)\n", fieldName, f.Tag))
@@ -530,6 +585,17 @@ func (g *Generator) toSwiftType(t ast.Type) string {
 
 	switch v := t.(type) {
 	case *ast.BuiltinType:
+		// Unsigned IDL fields are widened once by the parser.
+		if g.codecOnly && v.IsUnsigned {
+			switch v.Kind {
+			case ast.KindShort:
+				return "UInt8"
+			case ast.KindInt:
+				return "UInt16"
+			case ast.KindLong:
+				return "UInt32"
+			}
+		}
 		switch v.Kind {
 		case ast.KindVoid:
 			return "Void"
@@ -575,8 +641,21 @@ func (g *Generator) toSwiftType(t ast.Type) string {
 	return "Any"
 }
 
+func (g *Generator) codecDefault(f *ast.Field) bool {
+	_, builtin := f.Type.(*ast.BuiltinType)
+	return g.codecOnly && !f.IsRequired && builtin
+}
+
 func (g *Generator) getDefaultValue(f *ast.Field) string {
 	if f.HasDefault && f.DefaultValue != "" {
+		if v, ok := f.Type.(*ast.CustomType); ok && v.ResolvedEnum != nil {
+			parts := strings.Split(f.DefaultValue, "::")
+			for _, m := range v.ResolvedEnum.Members {
+				if m.Name == parts[len(parts)-1] || fmt.Sprint(m.Value) == f.DefaultValue {
+					return "." + lowerFirst(m.Name)
+				}
+			}
+		}
 		return g.formatConstValue(f.DefaultValue, f.Type)
 	}
 	return g.getTypeDefault(f.Type)
@@ -607,6 +686,9 @@ func (g *Generator) getTypeDefault(t ast.Type) string {
 	case *ast.MapType:
 		return "[:]"
 	case *ast.CustomType:
+		if v.ResolvedEnum != nil && len(v.ResolvedEnum.Members) > 0 {
+			return "." + lowerFirst(v.ResolvedEnum.Members[0].Name)
+		}
 		if g.enums[v.Name] || g.enums[v.TypeName_] {
 			return fmt.Sprintf(".%s", lowerFirst(v.TypeName_))
 		}

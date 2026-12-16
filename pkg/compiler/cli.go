@@ -12,6 +12,7 @@
 package compiler
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -20,8 +21,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/parser"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
 // CommandLineInterface mirrors google::protobuf::compiler::CommandLineInterface.
@@ -123,28 +124,29 @@ type outputDirective struct {
 }
 
 type parsedCLIOptions struct {
-	outputs            []outputDirective
-	langOpts           map[string][]string
-	includePaths       []string
-	plugins            map[string]string
-	inputFiles         []string
-	descriptorSetOut   string
-	descriptorSetIn    []string
-	includeImports     bool
-	includeSourceInfo  bool
-	dependencyOut      string
-	fatalWarnings      bool
-	printFreeTags      bool
-	allowPathEscape    bool
-	verbose            bool
-	noColor            bool
-	showHelp           bool
-	showVersion        bool
-	showLangs          bool
-	legacyJavaPrefix   string
-	legacyJavaPackage  string
-	legacyJavaMode     string
-	legacyJavaServant  bool
+	outputs           []outputDirective
+	langOpts          map[string][]string
+	includePaths      []string
+	plugins           map[string]string
+	inputFiles        []string
+	descriptorSetOut  string
+	descriptorSetIn   []string
+	includeImports    bool
+	includeSourceInfo bool
+	dependencyOut     string
+	manifestOut       string
+	fatalWarnings     bool
+	printFreeTags     bool
+	allowPathEscape   bool
+	verbose           bool
+	noColor           bool
+	showHelp          bool
+	showVersion       bool
+	showLangs         bool
+	legacyJavaPrefix  string
+	legacyJavaPackage string
+	legacyJavaMode    string
+	legacyJavaServant bool
 }
 
 // Run executes the CLI against args (excluding argv[0]) and returns the process exit code.
@@ -261,18 +263,6 @@ func (c *CommandLineInterface) Run(args []string) int {
 		fmt.Fprint(c.stdout, FormatFreeTags(primaryFiles))
 	}
 
-	// Handle --descriptor_set_out
-	if opts.descriptorSetOut != "" {
-		ds := pool.BuildFileDescriptorSet(primaryFiles, opts.includeImports, opts.includeSourceInfo)
-		if err := WriteDescriptorSetFile(opts.descriptorSetOut, ds); err != nil {
-			c.printError("写入 FileDescriptorSet 失败: %v", err)
-			return 1
-		}
-		if opts.verbose {
-			c.printGenerated("  → DescriptorSet: %s (%d files)", opts.descriptorSetOut, len(ds.Files))
-		}
-	}
-
 	// Execute all built-in generators and external plugins into GeneratorContexts keyed by output target.
 	// Sharing a GeneratorContext per target allows later generators/plugins to use insertion points
 	// targeting files emitted by earlier generators into the same directory/archive.
@@ -307,13 +297,14 @@ func (c *CommandLineInterface) Run(args []string) int {
 						st.structs, st.enums, st.consts, st.interfaces)
 				}
 				req := &GenerateRequest{
-					FileName:  fd.Name,
-					BaseName:  baseName,
-					Document:  fd.Document,
-					File:      fd,
-					Pool:      pool,
-					Parameter: rawParam,
-					Options:   parsedOpts,
+					OutputTarget: out.target,
+					FileName:     fd.Name,
+					BaseName:     baseName,
+					Document:     fd.Document,
+					File:         fd,
+					Pool:         pool,
+					Parameter:    rawParam,
+					Options:      parsedOpts,
 				}
 				if err := gen.Generate(req, ctx); err != nil {
 					c.printError("生成 %s 代码失败 (%s): %v", gen.Name(), fd.Name, err)
@@ -353,14 +344,10 @@ func (c *CommandLineInterface) Run(args []string) int {
 		}
 	}
 
-	// Atomically flush all GeneratorContexts to disk / .zip / .jar.
+	// Plan all destinations before writing any output.
 	totalGenerated := 0
 	for _, target := range targetOrder {
 		ctx := contextsByTarget[filepath.Clean(target)]
-		if err := ctx.Flush(target); err != nil {
-			c.printError("写入输出 %q 失败: %v", target, err)
-			return 1
-		}
 		totalGenerated += ctx.FileCount()
 		lower := strings.ToLower(target)
 		if strings.HasSuffix(lower, ".zip") || strings.HasSuffix(lower, ".jar") {
@@ -372,6 +359,28 @@ func (c *CommandLineInterface) Run(args []string) int {
 		}
 	}
 
+	if err := validateDestinations(opts, primaryFiles, allGeneratedOutputs); err != nil {
+		c.printError("%v", err)
+		return 1
+	}
+	for _, target := range targetOrder {
+		if err := contextsByTarget[filepath.Clean(target)].Flush(target); err != nil {
+			c.printError("写入输出 %q 失败: %v", target, err)
+			return 1
+		}
+	}
+	// Handle --descriptor_set_out
+	if opts.descriptorSetOut != "" {
+		ds := pool.BuildFileDescriptorSet(primaryFiles, opts.includeImports, opts.includeSourceInfo)
+		if err := WriteDescriptorSetFile(opts.descriptorSetOut, ds); err != nil {
+			c.printError("写入 FileDescriptorSet 失败: %v", err)
+			return 1
+		}
+		if opts.verbose {
+			c.printGenerated("  → DescriptorSet: %s (%d files)", opts.descriptorSetOut, len(ds.Files))
+		}
+	}
+
 	// Write --dependency_out Makefile dependency file if requested.
 	if opts.dependencyOut != "" {
 		if err := writeDependencyFile(opts.dependencyOut, allGeneratedOutputs, primaryFiles); err != nil {
@@ -380,6 +389,21 @@ func (c *CommandLineInterface) Run(args []string) int {
 		}
 	}
 
+	if opts.manifestOut != "" {
+		files := append([]string{}, allGeneratedOutputs...)
+		sort.Strings(files)
+		data, err := json.MarshalIndent(struct {
+			Version string   `json:"version"`
+			Files   []string `json:"files"`
+		}{c.version, files}, "", "  ")
+		if err == nil {
+			err = atomicWriteFile(opts.manifestOut, append(data, '\n'), 0644)
+		}
+		if err != nil {
+			c.printError("manifest: %v", err)
+			return 1
+		}
+	}
 	if len(opts.outputs) > 0 {
 		fmt.Fprintln(c.stdout)
 		c.printSuccess("代码生成完成!")
@@ -735,6 +759,15 @@ func (c *CommandLineInterface) parseArgs(args []string) (*parsedCLIOptions, erro
 				return nil, err
 			}
 			opts.descriptorSetIn = append(opts.descriptorSetIn, v)
+		case "manifest", "manifest_out":
+			v, err := getVal()
+			if err != nil {
+				return nil, err
+			}
+			if v == "" || opts.manifestOut != "" {
+				return nil, fmt.Errorf("--manifest_out requires one non-empty path")
+			}
+			opts.manifestOut = v
 		case "dependency_out":
 			v, err := getVal()
 			if err != nil {
@@ -1038,9 +1071,14 @@ func (c *CommandLineInterface) printUsage() {
 	fmt.Fprintf(w, "将 Tars IDL 文件编译为多种编程语言代码、FileDescriptorSet 或通过外部插件扩展\n\n")
 
 	fmt.Fprintf(w, "%s用法:%s\n", c.colorBold, c.colorReset)
-	fmt.Fprintf(w, "  tarsc [选项] [@argfile] <tars文件>...\n\n")
+	fmt.Fprintf(w, "  tarsc [选项] [@argfile] <tars文件>...\n")
+	fmt.Fprintln(w, "  tarsc install|uninstall|resolve|bundle|share [选项]  使用子命令 --help 查看说明")
+	fmt.Fprintln(w, "  tarsc merge [--out=FILE] INPUT.tars ...")
+	fmt.Fprintln(w, "  tarsc list | use VERSION[@SHA256] | rollback")
+	fmt.Fprintln(w, "  tarsc check-update | upgrade | install --version VERSION | update-lock")
 
 	fmt.Fprintf(w, "%s选项:%s\n", c.colorBold, c.colorReset)
+	fmt.Fprintln(w, "  --compat=<tool>                     首参数指定旧工具名，仅支持部分选项")
 	fmt.Fprintf(w, "  --<lang>_out=[opts:]<dir|.zip|.jar>  protoc 风格输出指定语言代码到目录或 zip/jar 归档\n")
 	fmt.Fprintf(w, "  --<lang>_opt=<k=v,...>               为指定语言追加选项 (可多次使用)\n")
 	fmt.Fprintf(w, "  -o <lang>[:opts]:<dir>               经典风格指定输出语言和目录 (可多次使用)\n")
@@ -1051,6 +1089,7 @@ func (c *CommandLineInterface) printUsage() {
 	fmt.Fprintf(w, "  --descriptor_set_in=<file>           从 FileDescriptorSet 输入生成代码\n")
 	fmt.Fprintf(w, "  --include_imports                    在 descriptor_set_out 中包含传递 #include 文件\n")
 	fmt.Fprintf(w, "  --include_source_info                在 descriptor_set_out 中保留源码位置与注释\n")
+	fmt.Fprintln(w, "  --manifest_out=<file>                输出本次生成文件的 JSON 清单")
 	fmt.Fprintf(w, "  --dependency_out=<file>              输出 Makefile 格式依赖文件\n")
 	fmt.Fprintf(w, "  --fatal_warnings                     将警告视为错误\n")
 	fmt.Fprintf(w, "  --print_free_tags                    打印所有 struct 未使用的字段 tag 范围\n")
@@ -1169,4 +1208,41 @@ func (c *CommandLineInterface) printDetail(format string, args ...interface{}) {
 func (c *CommandLineInterface) printGenerated(format string, args ...interface{}) {
 	msg := fmt.Sprintf(format, args...)
 	fmt.Fprintf(c.stdout, "%s%s\n", c.colorGreen, c.colorReset+msg)
+}
+
+// Prevent auxiliary outputs from overwriting source files or generated code.
+func validateDestinations(opts *parsedCLIOptions, files []*FileDescriptor, outputs []string) error {
+	used := make(map[string]bool)
+	for _, fd := range files {
+		for _, dep := range append([]*FileDescriptor{fd}, fd.TransitiveDeps...) {
+			if dep.DiskPath != "" {
+				p, err := filepath.Abs(dep.DiskPath)
+				if err != nil {
+					return err
+				}
+				used[p] = true
+			}
+		}
+	}
+	for _, name := range opts.descriptorSetIn {
+		p, err := filepath.Abs(name)
+		if err != nil {
+			return err
+		}
+		used[p] = true
+	}
+	for _, name := range append(outputs, opts.descriptorSetOut, opts.dependencyOut, opts.manifestOut) {
+		if name == "" {
+			continue
+		}
+		p, err := filepath.Abs(name)
+		if err != nil {
+			return err
+		}
+		if used[p] {
+			return fmt.Errorf("output path conflict: %s", name)
+		}
+		used[p] = true
+	}
+	return nil
 }

@@ -18,8 +18,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/generator/node"
 )
 
 // Generator generates TypeScript code
@@ -44,6 +45,15 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangDescription: "TypeScript 代码 (类型/客户端/服务端)",
 		LangFileExt:     ".ts",
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			if req.Options["runtime"] == "tars" {
+				copyReq := *req
+				copyReq.Options = make(map[string]string, len(req.Options)+1)
+				for key, value := range req.Options {
+					copyReq.Options[key] = value
+				}
+				copyReq.Options["ts"] = "true"
+				return node.NewCodeGenerator().Generate(&copyReq, ctx)
+			}
 			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
 				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
 			})
@@ -695,25 +705,19 @@ func (g *Generator) getTypeDefault(t ast.Type) string {
 func (g *Generator) getWriteMethod(t ast.Type) string {
 	switch v := t.(type) {
 	case *ast.BuiltinType:
+		if bits := v.UnsignedBits(); bits != 0 {
+			return fmt.Sprintf("writeUInt%d", bits)
+		}
 		switch v.Kind {
 		case ast.KindBool:
 			return "writeBoolean"
 		case ast.KindByte:
 			return "writeInt8"
 		case ast.KindShort:
-			if v.IsUnsigned {
-				return "writeUInt16"
-			}
 			return "writeInt16"
 		case ast.KindInt:
-			if v.IsUnsigned {
-				return "writeUInt32"
-			}
 			return "writeInt32"
 		case ast.KindLong:
-			if v.IsUnsigned {
-				return "writeUInt64"
-			}
 			return "writeInt64"
 		case ast.KindFloat:
 			return "writeFloat"
@@ -741,25 +745,19 @@ func (g *Generator) getWriteMethod(t ast.Type) string {
 func (g *Generator) getReadMethod(t ast.Type) string {
 	switch v := t.(type) {
 	case *ast.BuiltinType:
+		if bits := v.UnsignedBits(); bits != 0 {
+			return fmt.Sprintf("readUInt%d", bits)
+		}
 		switch v.Kind {
 		case ast.KindBool:
 			return "readBoolean"
 		case ast.KindByte:
 			return "readInt8"
 		case ast.KindShort:
-			if v.IsUnsigned {
-				return "readUInt16"
-			}
 			return "readInt16"
 		case ast.KindInt:
-			if v.IsUnsigned {
-				return "readUInt32"
-			}
 			return "readInt32"
 		case ast.KindLong:
-			if v.IsUnsigned {
-				return "readUInt64"
-			}
 			return "readInt64"
 		case ast.KindFloat:
 			return "readFloat"

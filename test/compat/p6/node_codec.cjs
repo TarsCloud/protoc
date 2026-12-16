@@ -1,0 +1,14 @@
+const assert = require('assert');
+const S = require('@tars/stream');
+const { Codec } = require(process.argv[2] + '/CodecTars.js');
+const { Config } = require(process.argv[2] + '/MoreTars.js');
+assert.strictEqual(new Config.Opts().title, 'good');
+assert.strictEqual(new Config.Opts().count, 42);
+assert.strictEqual(new Config.Extra().count, 42);
+const p = new Codec.Packet();
+p.small = 255;
+p.medium = 65535;
+p.large = 4294967295;
+const copy = Codec.Packet.create(new S.TarsInputStream(p.toBinBuffer()));
+for (const field of ['small', 'medium', 'large']) assert.strictEqual(copy[field], p[field]);
+console.log('Node defaults and unsigned codecs passed');

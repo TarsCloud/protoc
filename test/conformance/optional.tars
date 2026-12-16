@@ -1,0 +1,11 @@
+module Conformance
+{
+    struct OptionalDefaults
+    {
+        0 require int marker;
+        1 optional int priority = 5;
+        2 optional int count;
+        3 optional string label = "a";
+        4 require int tail;
+    };
+};

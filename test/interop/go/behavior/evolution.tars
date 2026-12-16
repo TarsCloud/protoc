@@ -1,0 +1,41 @@
+// Second schema for the same TARS v1 methods in complex.tars. No production code
+// depends on this fixture. Keep both versions independently generated.
+module Evolution {
+    struct Leaf {
+        0 require bool flag;
+        1 require byte bVal;
+        2 require unsigned byte ubVal;
+        3 require short sVal;
+        4 require unsigned short usVal;
+        5 require int renamedId;
+        6 require unsigned int uiVal;
+        7 require long lVal;
+        8 require float fVal;
+        9 require double dVal;
+        10 require string strVal;
+        11 optional vector<byte> binaryPayload;
+        12 optional bool optBool = true;
+        // v1 tag 13 retired. Do not reuse it.
+        14 optional float optFloat = 2.5;
+        15 optional string optStr = "default-leaf";
+        16 optional int optStatus = 2;
+        17 optional string added = "v2-default";
+        200 optional map<string, vector<int>> extra;
+    };
+
+    struct RequiredAddition {
+        0 require bool flag;
+        201 require int newRequired;
+    };
+    struct ChangedType {
+        0 require bool flag;
+        5 require string incompatible;
+    };
+
+    interface NextService {
+        int echoScalars(Leaf renamedInput, out Leaf renamedOutput);
+        int checkOptionalDefaults(Leaf input, out bool flag, out int retired, out float value,
+                                  out string text, out int status);
+        int renamedEcho(Leaf input, out Leaf output);
+    };
+};

@@ -1,0 +1,18 @@
+// Required fields exercise wire encoding even for zero and empty values.
+module Conformance
+{
+    struct I32 { 0 require int data; };
+    struct Tag14 { 14 require int data; };
+    struct Tag15 { 15 require int data; };
+    struct Tag255 { 255 require int data; };
+    struct U8 { 0 require unsigned byte data; };
+    struct U16 { 0 require unsigned short data; };
+    struct U32 { 0 require unsigned int data; };
+    struct I64 { 0 require long data; };
+    struct Boolean { 1 require bool data; };
+    struct F32 { 0 require float data; };
+    struct F64 { 0 require double data; };
+    struct Text { 0 require string data; };
+    struct Text1 { 1 require string data; };
+    struct Binary { 0 require vector<byte> data; };
+};

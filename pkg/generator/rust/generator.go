@@ -31,8 +31,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
 // Generator generates Rust code from Tars IDL ASTs.
@@ -681,6 +681,15 @@ func (g *Generator) generateProxy(sb *strings.Builder, iface *ast.Interface, cur
 	sb.WriteString("            &self.proxy\n")
 	sb.WriteString("        }\n\n")
 
+	sb.WriteString(`        /// Decode the bare fields of a server-pushed IDL value.
+        pub fn set_typed_push_callback<T: TarsStruct, F>(&self, callback: F)
+        where F: Fn(Result<T>) + Send + Sync + 'static {
+            self.proxy.set_push_callback(Arc::new(move |data| {
+                callback(T::read_from(&mut Reader::new(&data)));
+            }));
+        }
+
+`)
 	for i, op := range iface.Operations {
 		if i > 0 {
 			sb.WriteString("\n")

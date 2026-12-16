@@ -7,6 +7,8 @@ import com.qq.tars.interop.complex.interopcommon.CommonStatus;
 import com.qq.tars.interop.complex.interopcommon.InteropCommonConst;
 import com.qq.tars.interop.complex.interoptest.ComplexServiceServant;
 import com.qq.tars.interop.complex.interoptest.InteropTestConst;
+import com.qq.tars.interop.complex.interoptest.PushNotice;
+import com.qq.tars.support.push.PushHelper;
 import com.qq.tars.interop.complex.interoptest.LeafDetail;
 import com.qq.tars.interop.complex.interoptest.MiddleRecord;
 import com.qq.tars.interop.complex.interoptest.RootEnvelope;
@@ -97,6 +99,13 @@ public final class ComplexInteropServer {
         @Override
         public int echoScalars(LeafDetail req, Holder<LeafDetail> rsp) {
             LeafDetail src = req != null ? req : new LeafDetail();
+            if ("interop-push-probe".equals(src.strVal)) {
+                PushNotice notice = new PushNotice();
+                notice.seq = src.iVal;
+                notice.text = "push";
+                PushHelper.pushAsync(PushHelper.currentChannel(), notice.toByteArray());
+            }
+            if ("interop-oneway-probe".equals(src.strVal)) System.err.println("RPC_ONEWAY_EXECUTED");
             LeafDetail out = copyLeaf(src);
             out.iVal = src.iVal + 1;
             out.uiVal = src.uiVal + 1L;

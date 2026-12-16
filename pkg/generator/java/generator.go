@@ -19,8 +19,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
 const (
@@ -518,8 +518,14 @@ func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
 				sb.WriteString("            }\n")
 				sb.WriteString("        }\n")
 			}
-		} else if !f.IsRequired && g.typeCanBeNull(f.Type) {
-			sb.WriteString(fmt.Sprintf("        if (null != this.%s) {\n", f.Name))
+		} else if !f.IsRequired {
+			condition := "null != this." + f.Name
+			if g.isStringType(f.Type) {
+				condition += fmt.Sprintf(" && !this.%s.equals(%s)", f.Name, g.getJavaDefault(ns, f))
+			} else if !g.typeCanBeNull(f.Type) {
+				condition = fmt.Sprintf("this.%s != %s", f.Name, g.getJavaDefault(ns, f))
+			}
+			fmt.Fprintf(&sb, "        if (%s) {\n", condition)
 			sb.WriteString(fmt.Sprintf("            _os.write(this.%s, %d);\n", f.Name, f.Tag))
 			sb.WriteString("        }\n")
 		} else {
@@ -569,9 +575,12 @@ func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
 		} else if g.needsCacheVar(f.Type) {
 			javaType := g.toJavaType(ns, f.Type)
 			sb.WriteString(fmt.Sprintf("        this.%s = (%s) _is.read(cache_%s, %d, %t);\n", f.Name, javaType, f.Name, f.Tag, f.IsRequired))
-		} else if g.isStringType(f.Type) {
-			sb.WriteString(fmt.Sprintf("        this.%s = _is.read(this.%s, %d, %t);\n", f.Name, f.Name, f.Tag, f.IsRequired))
 		} else {
+			// read uses its first argument when the tag is absent. A reused
+			// object's previous field value is not the schema default.
+			if !f.IsRequired {
+				fmt.Fprintf(&sb, "        this.%s = %s;\n", f.Name, g.getJavaDefault(ns, f))
+			}
 			sb.WriteString(fmt.Sprintf("        this.%s = _is.read(this.%s, %d, %t);\n", f.Name, f.Name, f.Tag, f.IsRequired))
 		}
 	}

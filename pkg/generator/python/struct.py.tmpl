@@ -1,0 +1,60 @@
+class _Struct(tarscore.struct):
+    def __repr__(self):
+        return str(self.__dict__)
+
+    @classmethod
+    def writeTo(cls, stream, value):
+        for name, coder, tag, required, default in cls._fields:
+            field = getattr(value, name)
+            if required or field != default():
+                stream.write(coder, tag, field)
+
+    @classmethod
+    def readFrom(cls, stream):
+        value = cls()
+        for name, coder, tag, required, _ in cls._fields:
+            setattr(value, name, stream.read(coder, tag, required, getattr(value, name)))
+        return value
+
+    def __init__(self):
+        super().__init__()
+        for name, _, _, _, default in self._fields:
+            setattr(self, name, default())
+
+    def toBuffer(self):
+        stream = tarscore.TarsOutputStream()
+        self.writeTo(stream, self)
+        return stream.getBuffer()
+
+    def fromBuffer(self, buff):
+        self.__dict__.update(self.readFrom(tarscore.TarsInputStream(buff)).__dict__)
+
+    @classmethod
+    def writeToJson(cls, stream, value):
+        for name, coder, _, _, _ in cls._fields:
+            stream.write(coder, name, getattr(value, name))
+
+    @classmethod
+    def readFromJson(cls, stream):
+        value = cls()
+        for name, coder, _, required, _ in cls._fields:
+            setattr(value, name, stream.read(coder, name, required, getattr(value, name)))
+        return value
+
+    def toJsonString(self):
+        stream = tarscore.JsonOutputStream()
+        self.writeToJson(stream, self)
+        return stream.toString()
+
+    def fromJsonString(self, buff):
+        self.__dict__.update(self.readFromJsonString(buff).__dict__)
+
+    @staticmethod
+    def writeToJsonString(value):
+        return value.toJsonString()
+
+    @classmethod
+    def readFromJsonString(cls, buff):
+        return cls.readFromJson(tarscore.JsonInputStream(json.loads(buff)))
+
+

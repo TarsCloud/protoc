@@ -1,0 +1,56 @@
+id,priority,layer,subject,inputs,expected,assertion
+IDL-01,P0,idl,类型提升,unsigned byte/short/int 及容器和 RPC 参数,逻辑宽度 8/16/32 且只提升一次,compile+semantic
+IDL-02,P0,idl,常量与枚举,同模块及跨文件常量链/负值/字符串/非零枚举/别名,构造默认值及缺字段解码均为解析后的值,compile+semantic
+IDL-03,P0,idl,多文件,同模块共用枚举及常量/不同模块同名声明/反向输入顺序,分次和批量生成不覆盖既有类型且能编译,compile+semantic
+IDL-04,P0,idl,非法声明,重复 tag/负 tag/256/缺引用/常量循环/溢出,明确拒绝且不发布半套文件,reject
+IDL-05,P1,idl,多层引用,菱形 include/相对路径/传递类型/跨文件同名,依赖完整且符号绑定唯一,compile+semantic
+IDL-06,P1,idl,生成入口,旧别名/原生命令/构建插件/离线 SDK/增量重建,相同配置生成物行为一致且无残留类型,compile+semantic
+IDL-07,P1,idl,受限语法,定长数组/指针/递归结构/语言关键字,支持项可用且不支持项有明确诊断,capability
+BIN-01,P0,binary,字段头,tag 0/1/13/14/15/16/127/128/254/255 × 各线类型,短头及扩展头边界正确,exact
+BIN-02,P0,binary,有符号整数,各位宽最值及其内邻值/0/±1/跨 8/16/32 位边界,最短有符号宽度与网络序正确,exact
+BIN-03,P0,binary,无符号整数,0/127/128/255/256/32767/32768/65535/65536/2147483647/2147483648/4294967295 按类型过滤,不截断不符号扩展且类型正确,exact
+BIN-04,P0,binary,64 位精度,±(2^53−1)/±2^53/±(2^53+1)/INT64_MIN/MAX,逐位保真且无 JS Number 或 PHP 32 位静默舍入,exact
+BIN-05,P0,binary,布尔与零,true/false/数值零/非零默认值写零,optional 等于缺省值时无字段头/非缺省零值和必选零值保留 ZeroTag,exact
+BIN-06,P0,binary,有限浮点,±0/±1/1.5/最小正规及次正规/最大有限浮点,分别比对 float32 和 float64 位模式,exact
+BIN-07,P1,binary,特殊浮点,正负无穷/多种 NaN 位型,按冻结的浮点策略校验并记录原始位型,policy
+BIN-08,P0,binary,字符串,UTF-8 字节长度 0/1/127/128/254/255/256/257/65535/65536,长度按字节计算且 String1 与 String4 正确切换,exact
+BIN-09,P0,binary,字符内容,中文/emoji/内嵌 NUL/组合字符/换行/引号,不截断不隐式归一化不改变内容,exact
+BIN-10,P0,binary,二进制,空/00 80 ff/全部 256 字节/长度 127/128/32767/32768,SimpleList 子类型与长度正确且内容无损,exact
+BIN-11,P0,binary,普通列表,空/单元素/重复/负数/嵌套列表/结构体列表,顺序及元素个数保留且元素 tag 为 0,exact
+BIN-12,P0,binary,字典,空/单项/多项/逆插入/整数键/字符串键/容器值,数量准确且键值 tag 为 0 和 1，顺序单独检查,semantic+wire
+BIN-13,P0,binary,结构体边界,裸字段体/带头尾嵌套结构/空结构/连续多个结构,有无结构包装符合调用层且 tag 按升序,exact
+BIN-14,P0,binary,复杂组合,三层结构/列表套字典/字典套结构/跨模块类型,逐字段逐元素比较且保留类型,semantic+wire
+BIN-15,P0,binary,默认值省略,缺失/显式默认/非默认/显式零/空串/空集合/必选默认,默认输出省略所有等于缺省值的可选字段/必选及非缺省字段保留/兼容历史显式缺省输入并重编码省略,exact+semantic
+BIN-16,P0,binary,未知字段,头部中部尾部插入已知线类型的未知 tag 包括嵌套容器,跳过未知字段后正确读取后续已知字段,semantic+wire
+BIN-17,P1,binary,合法替代编码,宽类型内合法的非最短整数/普通 byte List/浮点 ZeroTag,按已批准的历史读取规则判定不可反推新写法,policy
+BIN-18,P0,binary,对象复用,连续解码有值和缺失字段/clear 后重编码/实例隔离,恢复显式与隐式缺省值且重编码省略/无共享可变默认值,exact+semantic
+BIN-19,P1,binary,扩展字符集,显式约定的非 UTF-8 历史样本/字节串,单列兼容组合且不污染 UTF-8 基线,policy
+ENV-01,P0,envelope,TARS v1 请求,固定请求号/对象/方法/上下文/状态/超时/参数,RequestPacket 各 tag 类型及总长度正确,semantic+wire
+ENV-02,P0,envelope,TARS v1 响应,成功/非零 iRet/业务负返回/返回描述/空上下文,ResponsePacket 各 tag 正确且协议错误与业务返回分开,semantic+wire
+ENV-03,P0,envelope,TUP v3,平面属性表/空表/中英文参数/返回键及 out,参数名对应正确的 tag 0 字段字节且响应使用请求包结构,semantic+wire
+ENV-04,P0,envelope,TUP v2,嵌套类型表/类型名/容器类型/类型不符/历史 Python 2 报文,按名称和类型正确取值且错类型不误读,policy
+ENV-05,P0,envelope,报文层次,裸参数/属性表/包体/长度前缀完整帧逐层比对,各接口只处理声明层且无重复包头,semantic+wire
+ENV-06,P0,envelope,JSON v5,UTF-8/缺失与 null/转义/大整数/嵌套/二进制/返回键,JSON 键值与类型正确且遵循冻结的大整数和字节策略,semantic+wire
+ENV-07,P1,envelope,历史私有变体,Python 3 扁平 v2/旧 JSON 9/历史返回键别名,只在声明兼容的入口读取且标准输出不回退,policy
+ENV-08,P1,envelope,保留版本,XML v4 及未知版本,未声明支持时明确拒绝且不回退为 v1,reject
+RPC-01,P0,rpc,基本调用,ping/无参数/无返回/单返回/中文 Echo,客户端与服务端各自断言接收值和类型,rpc
+RPC-02,P0,rpc,参数布局,in 与 out 交错/多个 out/void 加 out/结构返回,返回值 tag 0 且参数按原序号定位，void 无返回字段,rpc
+RPC-03,P0,rpc,复杂调用,复用现有复杂矩阵 10 个场景及跨文件批量处理,请求和响应全部字段独立验证,rpc
+RPC-04,P0,rpc,错误语义,不存在服务或方法/参数不合法/业务负返回/服务异常,错误分类正确且业务方法调用次数正确,rpc
+RPC-05,P0,rpc,分帧,长度头逐字节/每个分割点/两帧合并/截断后关闭,完整帧只处理一次且响应与请求号匹配,rpc
+RPC-06,P1,rpc,异步并发,并发乱序响应/超时迟到/取消/回调/单向调用,不串包不重复回调且单向无应用响应,rpc
+RPC-07,P1,rpc,元数据,context/status/trace 与路由键/超时传递,区分应用元数据与框架保留字段,rpc
+RPC-08,P1,rpc,连接恢复,空闲断开/重连/请求号回绕/连接复用,数据隔离且在约定时间内结束,rpc
+RPC-09,P1,rpc,服务端推送,原始字节与结构体/普通响应交错/注销/心跳/断开重订阅,零号帧不完成普通请求且推送内容和数量准确,rpc
+EVO-01,P0,evolution,添加可选字段,旧发新收与新发旧收/多种插入位置,旧端能跳过且新端恢复默认值,semantic
+EVO-02,P0,evolution,删除字段,删除可选/新增或删除必选/缺少 required,按方向明确兼容或失败且禁止假成功,policy
+EVO-03,P0,evolution,破坏性变更,复用 tag/改变类型或容器元素/修改默认值/枚举重编号,静态变更审查阻断不兼容变更,policy
+EVO-04,P0,evolution,名称变化,字段改名/形参改名/枚举新增值/方法改名,分别验证 tag 协议及按名称协议的兼容性,policy
+EVO-05,P0,evolution,版本交叉,旧生成器配新运行库/新生成器配旧运行库/新旧端互调,声明支持的组合全部编译并双向运行,compile+semantic
+EVO-06,P1,evolution,未知枚举,未声明数值/最大最小合法数字/新值转发,按合同保留数值或显式报错且不降为首项,policy
+BAD-01,P0,invalid,截断,字段头/扩展 tag/标量内容/字符串/结构结束/帧头,明确失败且不返回部分成功,reject
+BAD-02,P0,invalid,非法长度,负数/大于剩余内容/超过已配置上限/边界溢出,在分配前拒绝且资源使用受限,reject
+BAD-03,P0,invalid,错误类型,保留线类型/错误 SimpleList 子类型/容器成员类型不匹配,明确类型错误且不静默转换,reject
+BAD-04,P0,invalid,结构错误,缺少必选字段/缺结束符/意外结束/嵌套超限,区分缺失和结构损坏,reject
+BAD-05,P1,invalid,歧义输入,重复 tag/逆序字段/重复 map 或 JSON 键/非法 UTF-8/尾随数据,按批准策略统一拒绝或隔离记录,policy
+BAD-06,P1,invalid,边界与随机变形,固定种子/限深/限长/单点变更/缩减失败样本,可复现且无崩溃卡死或无界分配,property

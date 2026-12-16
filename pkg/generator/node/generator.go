@@ -18,8 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
 // Generator generates Node.js code
@@ -40,6 +40,9 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangDescription: "Node.js 代码",
 		LangFileExt:     ".js",
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			if req.Options["compat"] == "tars2node" || req.Options["runtime"] == "tars" {
+				return classic(req, ctx)
+			}
 			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
 				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
 			})
@@ -399,25 +402,19 @@ func (g *Generator) getJSDefault(f *ast.Field) string {
 func (g *Generator) getWriteMethod(t ast.Type) string {
 	switch v := t.(type) {
 	case *ast.BuiltinType:
+		if bits := v.UnsignedBits(); bits != 0 {
+			return fmt.Sprintf("UInt%d", bits)
+		}
 		switch v.Kind {
 		case ast.KindBool:
 			return "Boolean"
 		case ast.KindByte:
 			return "Int8"
 		case ast.KindShort:
-			if v.IsUnsigned {
-				return "UInt16"
-			}
 			return "Int16"
 		case ast.KindInt:
-			if v.IsUnsigned {
-				return "UInt32"
-			}
 			return "Int32"
 		case ast.KindLong:
-			if v.IsUnsigned {
-				return "UInt64"
-			}
 			return "Int64"
 		case ast.KindFloat:
 			return "Float"

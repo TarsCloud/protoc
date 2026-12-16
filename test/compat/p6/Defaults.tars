@@ -1,0 +1,10 @@
+module Config {
+    const int LIMIT = 42;
+    const string NAME = "good";
+    enum Mode { Idle, Busy };
+    struct Opts {
+        0 optional int count = LIMIT;
+        1 optional string title = NAME;
+        2 optional Mode mode = Busy;
+    };
+};

@@ -1,0 +1,5 @@
+module StressTest {
+    interface EchoTest {
+        int echo(string sIn, out string sOut);
+    };
+};

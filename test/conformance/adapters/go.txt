@@ -1,0 +1,108 @@
+// Compiled inside a temporary module with the generated bindings.
+package main
+
+import (
+	"encoding/hex"
+	"fmt"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+	"math"
+	"os"
+	c "probe/conformance"
+	"reflect"
+	"strconv"
+)
+
+type record interface {
+	ReadFrom(*codec.Reader) error
+	WriteTo(*codec.Buffer) error
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func check[T record](want, got T, wires []string) {
+	if len(wires) == 0 {
+		got = want
+	} else {
+		for _, s := range wires {
+			if err := got.ReadFrom(codec.NewReader(must(hex.DecodeString(s)))); err != nil {
+				panic(err)
+			}
+		}
+		equal := reflect.DeepEqual(want, got)
+		switch w := any(want).(type) {
+		case *c.F32:
+			equal = math.Float32bits(w.Data) == math.Float32bits(any(got).(*c.F32).Data)
+		case *c.F64:
+			equal = math.Float64bits(w.Data) == math.Float64bits(any(got).(*c.F64).Data)
+		}
+		if !equal {
+			fmt.Fprintf(os.Stderr, "want %+v got %+v\n", want, got)
+			os.Exit(1)
+		}
+	}
+	buf := codec.NewBuffer()
+	if err := got.WriteTo(buf); err != nil {
+		panic(err)
+	}
+	fmt.Printf("%x", buf.ToBytes())
+}
+
+func int32val(s string) int32 { return int32(must(strconv.ParseInt(s, 10, 32))) }
+
+func main() {
+	v, w := os.Args[2], os.Args[3:]
+	switch os.Args[1] {
+	case "I32":
+		check(&c.I32{Data: int32val(v)}, new(c.I32), w)
+	case "Tag14":
+		check(&c.Tag14{Data: int32val(v)}, new(c.Tag14), w)
+	case "Tag15":
+		check(&c.Tag15{Data: int32val(v)}, new(c.Tag15), w)
+	case "Tag255":
+		check(&c.Tag255{Data: int32val(v)}, new(c.Tag255), w)
+	case "I64":
+		check(&c.I64{Data: must(strconv.ParseInt(v, 10, 64))}, new(c.I64), w)
+	case "U8":
+		check(&c.U8{Data: uint8(must(strconv.ParseUint(v, 10, 8)))}, new(c.U8), w)
+	case "U16":
+		check(&c.U16{Data: uint16(must(strconv.ParseUint(v, 10, 16)))}, new(c.U16), w)
+	case "U32":
+		check(&c.U32{Data: uint32(must(strconv.ParseUint(v, 10, 32)))}, new(c.U32), w)
+	case "Boolean":
+		check(&c.Boolean{Data: must(strconv.ParseBool(v))}, new(c.Boolean), w)
+	case "Text":
+		check(&c.Text{Data: string(must(hex.DecodeString(v)))}, new(c.Text), w)
+	case "Text1":
+		check(&c.Text1{Data: string(must(hex.DecodeString(v)))}, new(c.Text1), w)
+	case "Binary":
+		x := new(c.Binary)
+		for _, b := range must(hex.DecodeString(v)) {
+			x.Data = append(x.Data, int8(b))
+		}
+		check(x, new(c.Binary), w)
+	case "F32":
+		check(&c.F32{Data: math.Float32frombits(uint32(must(strconv.ParseUint(v, 16, 32))))}, new(c.F32), w)
+	case "F64":
+		check(&c.F64{Data: math.Float64frombits(must(strconv.ParseUint(v, 16, 64)))}, new(c.F64), w)
+	case "OptionalDefaults":
+		x := new(c.OptionalDefaults)
+		x.ResetDefault()
+		if v != "-" {
+			x.Priority = int32val(v)
+		}
+		if w[0] != "-" {
+			x.Count = int32val(w[0])
+		}
+		if w[1] != "-" {
+			x.Label = string(must(hex.DecodeString(w[1])))
+		}
+		check(x, new(c.OptionalDefaults), w[2:])
+	default:
+		panic("unknown record")
+	}
+}

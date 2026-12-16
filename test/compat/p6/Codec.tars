@@ -1,0 +1,19 @@
+module Codec {
+    enum Color { Red = 4, Blue };
+    struct Item { 0 require int id; };
+    struct Packet {
+        0 require Item item;
+        1 require unsigned byte small;
+        2 require unsigned short medium;
+        3 require unsigned int large;
+        4 require long stamp;
+        5 optional string label = "hello";
+        6 optional vector<byte> data;
+        7 optional vector<int> nums;
+        8 optional map<string,int> counts;
+        9 optional Color color = Blue;
+        10 optional bool ok;
+        11 optional double ratio;
+    };
+    interface Service { int send(Packet packet); };
+};

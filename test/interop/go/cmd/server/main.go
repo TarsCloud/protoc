@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+	"github.com/TarsCloud/TarsGo/tars/protocol/push"
+	"github.com/TarsCloud/TarsGo/tars/protocol/res/requestf"
 	"os"
 	"strings"
 
@@ -11,7 +15,14 @@ import (
 	"tars-interop-go/gen/interoptest"
 )
 
-type ComplexServiceImp struct{}
+type ComplexServiceImp struct{ ctx context.Context }
+
+// Bind the per-request context without modifying the generated dispatch interface.
+type dispatcher struct{ *interoptest.ComplexService }
+
+func (d dispatcher) Dispatch(ctx context.Context, _ interface{}, req *requestf.RequestPacket, rsp *requestf.ResponsePacket, withContext bool) error {
+	return d.ComplexService.Dispatch(ctx, &ComplexServiceImp{ctx: ctx}, req, rsp, false)
+}
 
 func cloneBytes(src []int8) []int8 {
 	if src == nil {
@@ -105,6 +116,19 @@ func countLeaves(m *interoptest.MiddleRecord) int32 {
 
 // 1. echoScalars
 func (imp *ComplexServiceImp) EchoScalars(req *interoptest.LeafDetail, rsp *interoptest.LeafDetail) (int32, error) {
+	if req.StrVal == "interop-push-probe" {
+		buf := codec.NewBuffer()
+		notice := interoptest.PushNotice{Seq: req.IVal, Text: "push"}
+		if err := notice.WriteTo(buf); err != nil {
+			return 0, err
+		}
+		if err := push.Send(imp.ctx, buf.ToBytes()); err != nil {
+			return 0, err
+		}
+	}
+	if req.StrVal == "interop-oneway-probe" {
+		fmt.Fprintln(os.Stderr, "RPC_ONEWAY_EXECUTED")
+	}
 	*rsp = cloneLeaf(*req)
 	rsp.IVal = req.IVal + 1
 	rsp.UiVal = req.UiVal + 1
@@ -420,7 +444,7 @@ func main() {
 	imp := new(ComplexServiceImp)
 	app := interoptest.NewComplexService()
 	servantObj := cfg.App + "." + cfg.Server + ".ComplexObj"
-	app.AddServant(imp, servantObj)
+	tars.AddServant(dispatcher{app}, imp, servantObj)
 
 	fmt.Printf("[go-server] starting servant %s\n", servantObj)
 	tars.Run()

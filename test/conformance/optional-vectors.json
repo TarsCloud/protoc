@@ -1,0 +1,17 @@
+{
+  "status": "proposed",
+  "case": "BIN-15",
+  "idl": "optional.tars",
+  "type": "Conformance.OptionalDefaults",
+  "layer": "struct-fields",
+  "fixed": {"marker":"0","tail":"0"},
+  "vectors": [
+    {"id":"unset", "set":{}, "tags":[0,4], "hex":"0c4c"},
+    {"id":"explicit-defaults", "set":{"priority":"5","count":"0","label":"a"}, "tags":[0,4], "hex":"0c4c"},
+    {"id":"zero-override", "set":{"priority":"0"}, "tags":[0,1,4], "hex":"0c1c4c"},
+    {"id":"empty-override", "set":{"label":""}, "tags":[0,3,4], "hex":"0c36004c"},
+    {"id":"non-defaults", "set":{"priority":"7","count":"1","label":"b"}, "tags":[0,1,2,3,4], "hex":"0c100720013601624c"}
+  ],
+  "legacy": {"input_hex":"0c10052c3601614c","reencode_hex":"0c4c"},
+  "reuse": {"decode_in_order":["non-defaults","unset"],"expected":{"priority":"5","count":"0","label":"a"}}
+}

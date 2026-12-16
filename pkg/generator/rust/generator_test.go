@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/parser"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
 func parseIDL(t *testing.T, idl string) *ast.Document {

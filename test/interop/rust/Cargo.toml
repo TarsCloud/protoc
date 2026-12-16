@@ -4,9 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-tars-core = { path = "/Users/huitaoyu/Desktop/TarsRust/tars-core" }
-tars-protocol = { path = "/Users/huitaoyu/Desktop/TarsRust/tars-protocol" }
-tars-rpc = { path = "/Users/huitaoyu/Desktop/TarsRust/tars-rpc" }
-tars-transport = { path = "/Users/huitaoyu/Desktop/TarsRust/tars-transport" }
+tars-core = { path = "../../../../rust/tars-core" }
+tars-protocol = { path = "../../../../rust/tars-protocol" }
+tars-rpc = { path = "../../../../rust/tars-rpc" }
+tars-transport = { path = "../../../../rust/tars-transport" }
 async-trait = "0.1"
 tokio = { version = "1.35", features = ["full"] }

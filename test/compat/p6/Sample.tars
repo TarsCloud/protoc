@@ -1,0 +1,16 @@
+module Demo {
+    enum State { Cold, Warm };
+    struct Msg {
+        0 require int id;
+        1 optional string text;
+    };
+    struct Detail {
+        0 require bool enabled;
+        1 require short code;
+        2 require vector<byte> data;
+        3 optional State status = Warm;
+    };
+    interface Echo {
+        int echo(Msg req, out string reply);
+    };
+};

@@ -1,0 +1,63 @@
+name: Track WinGet reviews
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Optional Microsoft PR number to register or resume
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  deployments: write
+  issues: write
+
+concurrency:
+  group: tarsc-winget-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.repository == 'TarsCloud/protoc' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      catalog: ${{ steps.poll.outputs.catalog }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Microsoft pull requests
+        id: poll
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          args=()
+          if [[ -n "$PR_NUMBER" ]]; then args+=(--pr "$PR_NUMBER"); fi
+          python3 scripts/release/winget_review.py poll "${args[@]}"
+
+  catalog:
+    needs: review
+    if: always() && !cancelled() && needs.review.outputs.catalog == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare WinGet
+        shell: pwsh
+        run: |
+          if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-Module -Name Microsoft.WinGet.Client -Scope CurrentUser -Force -Repository PSGallery
+            Repair-WinGetPackageManager -AllUsers
+          }
+          winget --version
+      - name: Verify exact versions in the public catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONUTF8: '1'
+        run: python scripts/release/winget_review.py catalog

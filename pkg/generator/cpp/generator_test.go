@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/parser"
+	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
 func TestGenerateTarsCppProxyAndDispatch(t *testing.T) {
@@ -26,6 +26,8 @@ module DemoApp
 		2 optional vector<byte> raw;
 		3 optional Status status = STATUS_OK;
 	};
+
+	key[Item, id];
 
 	struct Payload
 	{
@@ -67,6 +69,14 @@ module DemoApp
 		`if (count != 42)`,
 		`_os.write((tars::Int32)status, 3);`,
 		`tars::Int32 eTemp3 = (tars::Int32)status;`,
+		`if (l.id != r.id) return l.id < r.id;`,
+		`class DemoServicePrxCallback : public tars::ServantProxyCallback`,
+		`class DemoServiceCoroPrxCallback : public DemoServicePrxCallback`,
+		`struct Promiseecho : virtual public tars::TC_HandleBase`,
+		`_is.read(_result->rsp, 2, true);`,
+		`callback_echo(_ret, std::move(rsp));`,
+		`void coro_echo(DemoServiceCoroPrxCallbackPtr callback`,
+		`tars::Future<DemoServicePrxCallbackPromise::PromiseechoPtr> promise_async_echo(`,
 		`class DemoServiceProxy : public tars::ServantProxy`,
 		`typedef tars::TC_AutoPtr<DemoServiceProxy> DemoServicePrx;`,
 		`tars_invoke(tars::TARSNORMAL, "echo"`,

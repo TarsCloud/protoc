@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/parser"
+	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
 func TestGenerateJavaAllModesAndTypes(t *testing.T) {
@@ -95,7 +95,10 @@ module DemoApp
 		"public java.util.Map<String, java.util.List<Nested>> nestedMap = null;",
 		"public java.util.Map<String, String> legacyMap = null;",
 		"cache_raw = new byte[1];",
-		"this.name = _is.read(this.name, 1, false);",
+		`if (null != this.name && !this.name.equals("default"))`,
+		"if (this.status != Status.OK.value())",
+		"this.name = \"default\";\n        this.name = _is.read(this.name, 1, false);",
+		"this.status = Status.OK.value();\n        this.status = _is.read(this.status, 2, false);",
 		"this.legacyMap = _is.readStringMap(5, false);",
 	}
 	for _, want := range mustContainPayload {
@@ -119,6 +122,7 @@ module DemoApp
 		"public int ushortVal = 2;",
 		"public long uintVal = 3L;",
 		"public boolean isActive()",
+		"if (this.isActive != true)",
 		"public void setActive(boolean isActive)",
 		"public boolean isFlag()",
 	} {

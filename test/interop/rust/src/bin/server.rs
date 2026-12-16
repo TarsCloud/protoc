@@ -6,7 +6,7 @@ use tars_complex_interop_rust::common::interop_common::{
     CommonMeta, CommonResult, CommonStatus, COMMON_NAMESPACE_TAG, COMMON_PROTOCOL_VERSION,
 };
 use tars_complex_interop_rust::complex::interop_test::{
-    ComplexService, ComplexServiceServant, LeafDetail, MiddleRecord, RootEnvelope, StatusCode,
+    ComplexService, ComplexServiceServant, PushNotice, LeafDetail, MiddleRecord, RootEnvelope, StatusCode,
     COMPLEX_SCHEMA_VERSION, COMPLEX_SERVICE_NAME,
 };
 use tars_complex_interop_rust::{build_computed_outputs, DEFAULT_ADDR, SERVANT_OBJ};
@@ -23,6 +23,15 @@ fn count_leaves(m: &MiddleRecord) -> i32 {
 #[async_trait]
 impl ComplexService for ComplexServiceImpl {
     async fn echo_scalars(&self, _ctx: &Context, req: LeafDetail) -> Result<(i32, LeafDetail)> {
+        if req.str_val == "interop-push-probe" {
+            use tars_core::codec::{Buffer, TarsStruct};
+            let mut buf = Buffer::new();
+            PushNotice { seq: req.i_val, text: "push".into() }.write_to(&mut buf)?;
+            tars_rpc::PushServer::send_current(_ctx, &buf.into_bytes())?;
+        }
+        if req.str_val == "interop-oneway-probe" {
+            eprintln!("RPC_ONEWAY_EXECUTED");
+        }
         let orig_i_val = req.i_val;
         let mut rsp = req;
         rsp.i_val = rsp.i_val.wrapping_add(1);

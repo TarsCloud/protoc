@@ -21,8 +21,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/generator/golang/internal/classic"
 )
 
 // Generator generates Go code compatible with github.com/TarsCloud/TarsGo.
@@ -57,6 +58,9 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangFileExt:     ".go",
 		Features:        compiler.FeatureDescriptorPool,
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			if req.Option("compat", "") == "tars2go" {
+				return classic.Generate(req, ctx)
+			}
 			g := NewGenerator("")
 			if mod := req.Option("module", req.Option("import_prefix", "")); mod != "" {
 				g.SetModulePrefix(mod)
@@ -403,11 +407,25 @@ func (g *Generator) generateStruct(s *ast.Struct, currentNs string) string {
 	}
 	sb.WriteString("}\n\n")
 
+	fmt.Fprintf(&sb, `// New%[1]sPushCallback decodes a fresh notification for each frame.
+func New%[1]sPushCallback(callback func(*%[1]s, error)) func([]byte) {
+    return func(data []byte) {
+        var msg %[1]s
+        if err := msg.ReadFrom(codec.NewReader(data)); err != nil {
+            callback(nil, err)
+            return
+        }
+        callback(&msg, nil)
+    }
+}
+
+`, s.Name)
+
 	// ReadFrom method
 	sb.WriteString(fmt.Sprintf("// ReadFrom reads %s fields from readBuf.\n", s.Name))
 	sb.WriteString(fmt.Sprintf("func (st *%s) ReadFrom(readBuf *codec.Reader) error {\n", s.Name))
 	sb.WriteString("\tvar (\n\t\terr error\n\t\tlength int32\n\t\thave bool\n\t\tty byte\n\t)\n")
-	sb.WriteString("\tst.ResetDefault()\n\n")
+	fmt.Fprintf(&sb, "\t*st = %s{}\n\tst.ResetDefault()\n\n", s.Name)
 	for _, f := range sortedFields {
 		g.emitReadVar(&sb, "st."+g.toGoExported(f.Name), f.Type, f.Tag, f.IsRequired, currentNs, false)
 	}
@@ -419,10 +437,9 @@ func (g *Generator) generateStruct(s *ast.Struct, currentNs string) string {
 	sb.WriteString(fmt.Sprintf("// ReadBlock reads %s from the given tag.\n", s.Name))
 	sb.WriteString(fmt.Sprintf("func (st *%s) ReadBlock(readBuf *codec.Reader, tag byte, require bool) error {\n", s.Name))
 	sb.WriteString("\tvar (\n\t\terr error\n\t\thave bool\n\t)\n")
-	sb.WriteString("\tst.ResetDefault()\n\n")
 	sb.WriteString("\thave, err = readBuf.SkipTo(codec.StructBegin, tag, require)\n")
 	sb.WriteString("\tif err != nil {\n\t\treturn err\n\t}\n")
-	sb.WriteString("\tif !have {\n\t\tif require {\n")
+	fmt.Fprintf(&sb, "\tif !have {\n\t\t*st = %s{}\n\t\tst.ResetDefault()\n\t\tif require {\n", s.Name)
 	sb.WriteString(fmt.Sprintf("\t\t\treturn fmt.Errorf(\"require %s, but not exist. tag %%d\", tag)\n", s.Name))
 	sb.WriteString("\t\t}\n\t\treturn nil\n\t}\n\n")
 	sb.WriteString("\terr = st.ReadFrom(readBuf)\n")
@@ -691,6 +708,7 @@ func (g *Generator) generateInterface(iface *ast.Interface, currentNs string) st
 
 	sb.WriteString(fmt.Sprintf("func (obj *%s) SetServant(servant model.Servant) {\n\tobj.servant = servant\n}\n\n", iface.Name))
 	sb.WriteString(fmt.Sprintf("func (obj *%s) TarsSetTimeout(timeout int) {\n\tobj.servant.TarsSetTimeout(timeout)\n}\n\n", iface.Name))
+	sb.WriteString(fmt.Sprintf("func (obj *%s) TarsSetPushCallback(callback func([]byte)) {\n\tobj.servant.SetPushCallback(callback)\n}\n\n", iface.Name))
 	sb.WriteString(fmt.Sprintf("func (obj *%s) TarsSetProtocol(p model.Protocol) {\n\tobj.servant.TarsSetProtocol(p)\n}\n\n", iface.Name))
 	sb.WriteString(fmt.Sprintf("func (obj *%s) Endpoints() []*endpoint.Endpoint {\n\treturn obj.servant.Endpoints()\n}\n\n", iface.Name))
 	sb.WriteString(fmt.Sprintf("func (obj *%s) TarsPing() error {\n\treturn obj.TarsPingWithContext(context.Background())\n}\n\n", iface.Name))

@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
 func (g *Generator) renderConstFile(ns *ast.Namespace) (string, []byte) {
@@ -134,7 +134,7 @@ func (g *Generator) renderStructFile(ns *ast.Namespace, s *ast.Struct) (string, 
 	// writeTo()
 	body.WriteString("    override fun writeTo(_os: TarsOutputStream) {\n")
 	for _, f := range s.Fields {
-		g.emitStructFieldWrite(&body, ns, f)
+		g.emitStructFieldWrite(&body, ns, f, imp)
 	}
 	body.WriteString("    }\n\n")
 
@@ -188,7 +188,7 @@ func (g *Generator) renderStructFile(ns *ast.Namespace, s *ast.Struct) (string, 
 	}
 
 	// equals() using TarsUtil (deep ByteArray equality + key[...] semantics)
-	body.WriteString("    override fun equals(other: Any?): Boolean {\n")
+	body.WriteString("    override fun equals(other: Any?): kotlin.Boolean {\n")
 	body.WriteString("        if (this === other) return true\n")
 	body.WriteString(fmt.Sprintf("        if (other !is %s) return false\n", structIdent))
 	eqTargets := g.equalityFieldNames(s)
@@ -272,7 +272,7 @@ func (g *Generator) equalityFieldNames(s *ast.Struct) []string {
 	return names
 }
 
-func (g *Generator) emitStructFieldWrite(sb *strings.Builder, ns *ast.Namespace, f *ast.Field) {
+func (g *Generator) emitStructFieldWrite(sb *strings.Builder, ns *ast.Namespace, f *ast.Field, imp *importTracker) {
 	prop := "this." + ktIdent(f.Name)
 	if _, ok := f.Type.(*ast.MapType); ok {
 		sb.WriteString(fmt.Sprintf("        _os.writeHead(TarsStructBase.MAP, %d)\n", f.Tag))
@@ -294,6 +294,12 @@ func (g *Generator) emitStructFieldWrite(sb *strings.Builder, ns *ast.Namespace,
 	if g.isOptionalStructField(ns, f) {
 		sb.WriteString(fmt.Sprintf("        %s?.let { _os.write(it, %d) }\n", prop, f.Tag))
 		return
+	}
+	if !f.IsRequired {
+		if _, vector := f.Type.(*ast.VectorType); !vector {
+			fmt.Fprintf(sb, "        if (%s != %s) _os.write(%s, %d)\n", prop, g.getKotlinFieldDefault(ns, f, imp), prop, f.Tag)
+			return
+		}
 	}
 	sb.WriteString(fmt.Sprintf("        _os.write(%s, %d)\n", prop, f.Tag))
 }
@@ -352,5 +358,9 @@ func (g *Generator) emitStructFieldRead(sb *strings.Builder, ns *ast.Namespace, 
 		return
 	}
 	// Primitives, enums, and String
-	sb.WriteString(fmt.Sprintf("        %s = _is.read(%s, %d, %t)\n", prop, prop, f.Tag, f.IsRequired))
+	fallback := prop
+	if !f.IsRequired {
+		fallback = g.getKotlinFieldDefault(ns, f, imp)
+	}
+	sb.WriteString(fmt.Sprintf("        %s = _is.read(%s, %d, %t)\n", prop, fallback, f.Tag, f.IsRequired))
 }

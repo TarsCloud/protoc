@@ -20,17 +20,19 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/compiler"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
 const tarsVersion = "3.0.22"
 
 // Generator generates C++ code compatible with TarsCpp.
 type Generator struct {
-	baseDir string
-	enums   map[string]*ast.Enum
-	structs map[string]*ast.Struct
+	baseDir                           string
+	onlyStruct, noJSON, writeDefaults bool
+	header                            string
+	enums                             map[string]*ast.Enum
+	structs                           map[string]*ast.Struct
 }
 
 // NewGenerator creates a new C++ generator.
@@ -48,6 +50,15 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		Features:        compiler.FeatureDescriptorPool,
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
 			g := NewGenerator("")
+			g.onlyStruct = req.BoolOption("os", false)
+			g.noJSON = req.BoolOption("unjson", false)
+			g.writeDefaults = !req.BoolOption("check-default", true)
+			if prefix := req.Option("header", ""); prefix != "" {
+				if strings.ContainsAny(prefix, "\"\r\n") {
+					return fmt.Errorf("invalid C++ header prefix %q", prefix)
+				}
+				g.header = prefix + "/"
+			}
 			code := g.GenerateCode(req.Document, req.BaseName)
 			return ctx.WriteFile(req.BaseName+".h", []byte(code))
 		},
@@ -76,7 +87,7 @@ func (g *Generator) GenerateCode(doc *ast.Document, baseName string) string {
 
 	hasInterfaces := false
 	for _, ns := range doc.Namespaces {
-		if len(ns.Interfaces) > 0 {
+		if !g.onlyStruct && len(ns.Interfaces) > 0 {
 			hasInterfaces = true
 			break
 		}
@@ -98,8 +109,11 @@ func (g *Generator) GenerateCode(doc *ast.Document, baseName string) string {
 	sb.WriteString("#include <string>\n")
 	sb.WriteString("#include <vector>\n")
 	sb.WriteString("#include \"tup/Tars.h\"\n")
-	sb.WriteString("#include \"tup/TarsJson.h\"\n")
+	if !g.noJSON {
+		sb.WriteString("#include \"tup/TarsJson.h\"\n")
+	}
 	if hasInterfaces {
+		sb.WriteString("#include \"promise/promise.h\"\n#include <utility>\n#include <stdexcept>\n")
 		sb.WriteString("#include \"servant/ServantProxy.h\"\n")
 		sb.WriteString("#include \"servant/Servant.h\"\n")
 	}
@@ -113,7 +127,7 @@ func (g *Generator) GenerateCode(doc *ast.Document, baseName string) string {
 			continue
 		}
 		seenInc[incName] = true
-		sb.WriteString(fmt.Sprintf("#include \"%s.h\"\n", incName))
+		sb.WriteString(fmt.Sprintf("#include \"%s.h\"\n", g.header+incName))
 	}
 	sb.WriteString("\n")
 
@@ -222,13 +236,15 @@ func (g *Generator) writeNamespaceBody(sb *strings.Builder, ns *ast.Namespace) {
 		sb.WriteString(g.generateStruct(s, ns.Name))
 	}
 
-	// Generate interfaces
-	for _, iface := range ns.Interfaces {
-		sb.WriteString("\n")
-		sb.WriteString(g.generateInterface(iface, ns.Name))
-		sb.WriteString("\n")
-	}
+	if !g.onlyStruct {
+		// Generate interfaces
+		for _, iface := range ns.Interfaces {
+			sb.WriteString("\n")
+			sb.WriteString(g.generateInterface(iface, ns.Name))
+			sb.WriteString("\n")
+		}
 
+	}
 	// Close namespace
 	sb.WriteString("\n\n}\n\n\n\n")
 }
@@ -340,7 +356,7 @@ func (g *Generator) generateStruct(s *ast.Struct, nsName string) string {
 			sb.WriteString(fmt.Sprintf("            _os.write((tars::Int32)%s, %d);\n", f.Name, f.Tag))
 			continue
 		}
-		if f.IsRequired {
+		if f.IsRequired || g.writeDefaults {
 			sb.WriteString(fmt.Sprintf("            _os.write(%s, %d);\n", f.Name, f.Tag))
 			continue
 		}
@@ -407,57 +423,59 @@ func (g *Generator) generateStruct(s *ast.Struct, nsName string) string {
 	}
 	sb.WriteString("        }\n")
 
-	// writeToJson method
-	sb.WriteString("        tars::JsonValueObjPtr writeToJson() const\n")
-	sb.WriteString("        {\n")
-	sb.WriteString("            tars::JsonValueObjPtr p = new tars::JsonValueObj();\n")
-	for _, f := range s.Fields {
-		if _, isE := g.isEnum(f.Type, nsName); isE {
-			sb.WriteString(fmt.Sprintf("            p->value[\"%s\"] = tars::JsonOutput::writeJson((tars::Int32)%s);\n", f.Name, f.Name))
-		} else {
-			sb.WriteString(fmt.Sprintf("            p->value[\"%s\"] = tars::JsonOutput::writeJson(%s);\n", f.Name, f.Name))
+	if !g.noJSON {
+		// writeToJson method
+		sb.WriteString("        tars::JsonValueObjPtr writeToJson() const\n")
+		sb.WriteString("        {\n")
+		sb.WriteString("            tars::JsonValueObjPtr p = new tars::JsonValueObj();\n")
+		for _, f := range s.Fields {
+			if _, isE := g.isEnum(f.Type, nsName); isE {
+				sb.WriteString(fmt.Sprintf("            p->value[\"%s\"] = tars::JsonOutput::writeJson((tars::Int32)%s);\n", f.Name, f.Name))
+			} else {
+				sb.WriteString(fmt.Sprintf("            p->value[\"%s\"] = tars::JsonOutput::writeJson(%s);\n", f.Name, f.Name))
+			}
 		}
+		sb.WriteString("            return p;\n")
+		sb.WriteString("        }\n")
+
+		// writeToJsonString method
+		sb.WriteString("        string writeToJsonString() const\n")
+		sb.WriteString("        {\n")
+		sb.WriteString("            return tars::TC_Json::writeValue(writeToJson());\n")
+		sb.WriteString("        }\n")
+
+		// readFromJson method
+		sb.WriteString("        void readFromJson(const tars::JsonValuePtr & p, bool isRequire = true)\n")
+		sb.WriteString("        {\n")
+		sb.WriteString("            resetDefautlt();\n")
+		sb.WriteString("            if(NULL == p.get() || p->getType() != tars::eJsonTypeObj)\n")
+		sb.WriteString("            {\n")
+		sb.WriteString("                char s[128];\n")
+		sb.WriteString("                snprintf(s, sizeof(s), \"read 'struct' type mismatch, get type: %d.\", (p.get() ? p->getType() : 0));\n")
+		sb.WriteString("                throw tars::TC_Json_Exception(s);\n")
+		sb.WriteString("            }\n")
+		sb.WriteString("            tars::JsonValueObjPtr pObj=tars::JsonValueObjPtr::dynamicCast(p);\n")
+		for _, f := range s.Fields {
+			required := "true"
+			if !f.IsRequired {
+				required = "false"
+			}
+			if _, isE := g.isEnum(f.Type, nsName); isE {
+				cppType := g.toCppTypeWithNs(f.Type, nsName)
+				sb.WriteString(fmt.Sprintf("            {\n                tars::Int32 eTemp = (tars::Int32)%s;\n                tars::JsonInput::readJson(eTemp, pObj->value[\"%s\"], %s);\n                %s = (%s)eTemp;\n            }\n", f.Name, f.Name, required, f.Name, cppType))
+			} else {
+				sb.WriteString(fmt.Sprintf("            tars::JsonInput::readJson(%s,pObj->value[\"%s\"], %s);\n", f.Name, f.Name, required))
+			}
+		}
+		sb.WriteString("        }\n")
+
+		// readFromJsonString method
+		sb.WriteString("        void readFromJsonString(const string & str)\n")
+		sb.WriteString("        {\n")
+		sb.WriteString("            readFromJson(tars::TC_Json::getValue(str));\n")
+		sb.WriteString("        }\n")
+
 	}
-	sb.WriteString("            return p;\n")
-	sb.WriteString("        }\n")
-
-	// writeToJsonString method
-	sb.WriteString("        string writeToJsonString() const\n")
-	sb.WriteString("        {\n")
-	sb.WriteString("            return tars::TC_Json::writeValue(writeToJson());\n")
-	sb.WriteString("        }\n")
-
-	// readFromJson method
-	sb.WriteString("        void readFromJson(const tars::JsonValuePtr & p, bool isRequire = true)\n")
-	sb.WriteString("        {\n")
-	sb.WriteString("            resetDefautlt();\n")
-	sb.WriteString("            if(NULL == p.get() || p->getType() != tars::eJsonTypeObj)\n")
-	sb.WriteString("            {\n")
-	sb.WriteString("                char s[128];\n")
-	sb.WriteString("                snprintf(s, sizeof(s), \"read 'struct' type mismatch, get type: %d.\", (p.get() ? p->getType() : 0));\n")
-	sb.WriteString("                throw tars::TC_Json_Exception(s);\n")
-	sb.WriteString("            }\n")
-	sb.WriteString("            tars::JsonValueObjPtr pObj=tars::JsonValueObjPtr::dynamicCast(p);\n")
-	for _, f := range s.Fields {
-		required := "true"
-		if !f.IsRequired {
-			required = "false"
-		}
-		if _, isE := g.isEnum(f.Type, nsName); isE {
-			cppType := g.toCppTypeWithNs(f.Type, nsName)
-			sb.WriteString(fmt.Sprintf("            {\n                tars::Int32 eTemp = (tars::Int32)%s;\n                tars::JsonInput::readJson(eTemp, pObj->value[\"%s\"], %s);\n                %s = (%s)eTemp;\n            }\n", f.Name, f.Name, required, f.Name, cppType))
-		} else {
-			sb.WriteString(fmt.Sprintf("            tars::JsonInput::readJson(%s,pObj->value[\"%s\"], %s);\n", f.Name, f.Name, required))
-		}
-	}
-	sb.WriteString("        }\n")
-
-	// readFromJsonString method
-	sb.WriteString("        void readFromJsonString(const string & str)\n")
-	sb.WriteString("        {\n")
-	sb.WriteString("            readFromJson(tars::TC_Json::getValue(str));\n")
-	sb.WriteString("        }\n")
-
 	// display method
 	sb.WriteString("        ostream& display(ostream& _os, int _level=0) const\n")
 	sb.WriteString("        {\n")
@@ -525,6 +543,21 @@ func (g *Generator) generateStruct(s *ast.Struct, nsName string) string {
 	sb.WriteString("        return !(l == r);\n")
 	sb.WriteString("    }\n")
 
+	if len(s.Keys) > 0 {
+		fmt.Fprintf(&sb, "    inline bool operator<(const %s &l, const %s &r) {\n", s.Name, s.Name)
+		for _, key := range s.Keys {
+			fmt.Fprintf(&sb, "        if (l.%[1]s != r.%[1]s) return l.%[1]s < r.%[1]s;\n", key)
+		}
+		sb.WriteString("        return false;\n    }\n")
+		fmt.Fprintf(&sb, `    inline bool operator<=(const %[1]s &l, const %[1]s &r) { return !(r < l); }
+    inline bool operator>(const %[1]s &l, const %[1]s &r) { return r < l; }
+    inline bool operator>=(const %[1]s &l, const %[1]s &r) { return !(l < r); }
+`, s.Name)
+	}
+
+	if g.noJSON {
+		return sb.String()
+	}
 	// ostream operator
 	sb.WriteString(fmt.Sprintf("    inline ostream& operator<<(ostream & os,const %s&r)\n", s.Name))
 	sb.WriteString("    {\n")
@@ -558,6 +591,7 @@ func (g *Generator) calculateStructMD5(s *ast.Struct, nsName string) string {
 func (g *Generator) generateInterface(iface *ast.Interface, nsName string) string {
 	var sb strings.Builder
 
+	g.generateCallbacks(&sb, iface, nsName)
 	// Proxy class (matches upstream TarsCpp naming: <Iface>Proxy + typedef TC_AutoPtr<<Iface>Proxy> <Iface>Prx)
 	sb.WriteString("    /* proxy for client */\n")
 	sb.WriteString(fmt.Sprintf("    class %sProxy : public tars::ServantProxy\n", iface.Name))
@@ -568,7 +602,9 @@ func (g *Generator) generateInterface(iface *ast.Interface, nsName string) strin
 	for _, op := range iface.Operations {
 		sb.WriteString(g.generateProxyMethod(op, nsName))
 		sb.WriteString("\n")
-		sb.WriteString(g.generateProxyAsyncMethod(op, nsName))
+		for _, kind := range []string{"async_", "promise_async_", "coro_"} {
+			sb.WriteString(g.generateProxyAsyncMethod(op, nsName, iface.Name, kind))
+		}
 		sb.WriteString("\n")
 	}
 
@@ -600,6 +636,7 @@ func (g *Generator) generateInterface(iface *ast.Interface, nsName string) strin
 
 	for _, op := range iface.Operations {
 		sb.WriteString(g.generateServantMethod(op, nsName))
+		g.asyncResponses(&sb, op, nsName)
 		sb.WriteString("\n")
 	}
 
@@ -735,11 +772,22 @@ func (g *Generator) generateProxyMethod(op *ast.Operation, nsName string) string
 	return sb.String()
 }
 
-func (g *Generator) generateProxyAsyncMethod(op *ast.Operation, nsName string) string {
+func (g *Generator) generateProxyAsyncMethod(op *ast.Operation, nsName, iface, kind string) string {
 	var sb strings.Builder
 
 	var params []string
-	params = append(params, "const tars::ServantProxyCallbackPtr &callback")
+	result, mode, extra := "void", "tars::TARSNORMAL", ""
+	ptr := iface + "PrxCallbackPromise::Promise" + op.Name + "Ptr"
+	switch kind {
+	case "async_":
+		params = append(params, iface+"PrxCallbackPtr callback")
+		mode = "callback ? tars::TARSNORMAL : tars::TARSONEWAY"
+	case "coro_":
+		params = append(params, iface+"CoroPrxCallbackPtr callback")
+		extra = ", true"
+	case "promise_async_":
+		result = "tars::Future<" + ptr + ">"
+	}
 	for _, p := range op.Params {
 		if p.IsOut {
 			continue
@@ -748,8 +796,23 @@ func (g *Generator) generateProxyAsyncMethod(op *ast.Operation, nsName string) s
 	}
 	params = append(params, "const map<string, string> &context = TARS_CONTEXT()")
 
-	sb.WriteString(fmt.Sprintf("        void async_%s(%s)\n", op.Name, strings.Join(params, ", ")))
-	sb.WriteString("        {\n")
+	if kind == "async_" {
+		// Retain callers holding an untyped callback as well as the legacy typed API.
+		args := []string{"callback"}
+		for _, p := range op.Params {
+			if !p.IsOut {
+				args = append(args, p.Name)
+			}
+		}
+		args = append(args, "context")
+		fmt.Fprintf(&sb, "        void async_%s(%s) { async_%s<%sPrxCallback>(%s); }\n", op.Name, strings.Join(params, ", "), op.Name, iface, strings.Join(args, ", "))
+		sb.WriteString("        template<class CallbackT>\n")
+		params[0] = "const " + iface + "PrxCallbackHandle<CallbackT> &callback"
+	}
+	fmt.Fprintf(&sb, "        %s %s%s(%s) {\n", result, kind, op.Name, strings.Join(params, ", "))
+	if kind == "promise_async_" {
+		fmt.Fprintf(&sb, "            tars::Promise<%s> _promise;\n            %sPrxCallbackPromisePtr callback(new %sPrxCallbackPromise(_promise));\n", ptr, iface, iface)
+	}
 	sb.WriteString("            tars::TarsOutputStream<tars::BufferWriterVector> _os;\n")
 	for i, p := range op.Params {
 		if p.IsOut {
@@ -758,7 +821,10 @@ func (g *Generator) generateProxyAsyncMethod(op *ast.Operation, nsName string) s
 		g.emitCppWriteParam(&sb, "            ", p.Name, p.Type, i+1, nsName)
 	}
 	sb.WriteString("            std::map<string, string> _mStatus;\n")
-	sb.WriteString(fmt.Sprintf("            tars_invoke_async(callback ? tars::TARSNORMAL : tars::TARSONEWAY, %q, _os, context, _mStatus, callback);\n", op.Name))
+	fmt.Fprintf(&sb, "            tars_invoke_async(%s, %q, _os, context, _mStatus, callback%s);\n", mode, op.Name, extra)
+	if kind == "promise_async_" {
+		sb.WriteString("            return _promise.getFuture();\n")
+	}
 	sb.WriteString("        }\n")
 	return sb.String()
 }
@@ -842,38 +908,13 @@ func (g *Generator) generateServantDispatchCase(op *ast.Operation, nsName string
 	sb.WriteString("                    {\n")
 	sb.WriteString("                        UniAttribute<tars::BufferWriterVector, tars::BufferReader> _tarsAttr_;\n")
 	sb.WriteString("                        _tarsAttr_.setVersion(_current->getRequestVersion());\n")
-	if hasRet {
-		if _, isE := g.isEnum(op.ReturnType, nsName); isE {
-			sb.WriteString("                        _tarsAttr_.put(\"\", (tars::Int32)_ret);\n")
-			sb.WriteString("                        _tarsAttr_.put(\"tars_ret\", (tars::Int32)_ret);\n")
-		} else {
-			sb.WriteString("                        _tarsAttr_.put(\"\", _ret);\n")
-			sb.WriteString("                        _tarsAttr_.put(\"tars_ret\", _ret);\n")
-		}
-	}
-	for _, p := range op.Params {
-		if !p.IsOut {
-			continue
-		}
-		if _, isE := g.isEnum(p.Type, nsName); isE {
-			sb.WriteString(fmt.Sprintf("                        _tarsAttr_.put(%q, (tars::Int32)%s);\n", p.Name, p.Name))
-		} else {
-			sb.WriteString(fmt.Sprintf("                        _tarsAttr_.put(%q, %s);\n", p.Name, p.Name))
-		}
-	}
+	g.responseValues(&sb, op, nsName, "                        ", "tup")
 	sb.WriteString("                        _tarsAttr_.encode(_sResponseBuffer);\n")
 	sb.WriteString("                    }\n")
 	sb.WriteString("                    else\n")
 	sb.WriteString("                    {\n")
 	sb.WriteString("                        tars::TarsOutputStream<tars::BufferWriterVector> _os;\n")
-	if hasRet {
-		g.emitCppWriteParam(&sb, "                        ", "_ret", op.ReturnType, 0, nsName)
-	}
-	for i, p := range op.Params {
-		if p.IsOut {
-			g.emitCppWriteParam(&sb, "                        ", p.Name, p.Type, i+1, nsName)
-		}
-	}
+	g.responseValues(&sb, op, nsName, "                        ", "binary")
 	sb.WriteString("                        _os.swap(_sResponseBuffer);\n")
 	sb.WriteString("                    }\n")
 	sb.WriteString("                }\n")

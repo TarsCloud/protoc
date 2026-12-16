@@ -1,3 +1,3 @@
-module github.com/TarsCloud/TarsCpp/tools/tarsc-go
+module github.com/TarsCloud/protoc
 
 go 1.21

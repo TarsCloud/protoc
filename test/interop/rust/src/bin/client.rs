@@ -5,7 +5,7 @@ use tars_complex_interop_rust::common::interop_common::{
     CommonMeta, CommonResult, CommonStatus, COMMON_NAMESPACE_TAG, COMMON_PROTOCOL_VERSION,
 };
 use tars_complex_interop_rust::complex::interop_test::{
-    ComplexServiceProxy, LeafDetail, MiddleRecord, RootEnvelope, StatusCode,
+    ComplexServiceProxy, PushNotice, LeafDetail, MiddleRecord, RootEnvelope, StatusCode,
     COMPLEX_SCHEMA_VERSION, COMPLEX_SERVICE_NAME, MAX_BATCH_WEIGHT,
 };
 use tars_complex_interop_rust::{
@@ -276,6 +276,25 @@ async fn run_suite(host: &str, port: &str) -> CheckResult {
         .string_to_proxy(&obj_name)
         .map_err(|e| format!("string_to_proxy failed: {}", e))?;
     let client = ComplexServiceProxy::new(proxy);
+    if std::env::var("RPC_PUSH").as_deref() == Ok("1") {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+        client.set_typed_push_callback::<PushNotice, _>(move |notice| {
+            let _ = tx.try_send(notice);
+        });
+        let mut probe = build_leaf_a();
+        probe.i_val = 42;
+        probe.str_val = "interop-push-probe".into();
+        let expected = probe.i_val;
+        let (code, _) = client.echo_scalars(Context::new(), probe).await.map_err(|e| e.to_string())?;
+        check_eq("probe", &code, &expected)?;
+        let notice = tokio::time::timeout(std::time::Duration::from_secs(3), rx.recv())
+            .await.map_err(|_| "missing push")?.ok_or("push closed")?;
+        let notice = notice.map_err(|e| e.to_string())?;
+        check_eq("push.seq", &notice.seq, &42)?;
+        check_eq("push.text", &notice.text.as_str(), &"push")?;
+        println!("RPC_PUSH_OK");
+    }
+
 
     let leaf_a = build_leaf_a();
     let leaf_b = build_leaf_b();

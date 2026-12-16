@@ -1,0 +1,163 @@
+// Package distribution implements tarsc's built-in, dependency-free package commands.
+package distribution
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+)
+
+type Asset struct {
+	File      string `json:"file"`
+	SHA       string `json:"sha256"`
+	BinarySHA string `json:"binary_sha256"`
+}
+type Lock struct {
+	Version   string           `json:"version"`
+	Commit    string           `json:"commit"`
+	BuiltAt   string           `json:"built_at"`
+	Platforms map[string]Asset `json:"platforms"`
+}
+
+var Platforms = []string{"darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64", "linux-armv7", "windows-amd64", "windows-arm64"}
+var versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$`)
+var shaPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func Host() string {
+	if runtime.GOOS == "linux" && runtime.GOARCH == "arm" {
+		return "linux-armv7"
+	}
+	return runtime.GOOS + "-" + runtime.GOARCH
+}
+
+func Exe(host string) string {
+	if strings.HasPrefix(host, "windows-") {
+		return "tarsc.exe"
+	}
+	return "tarsc"
+}
+
+func (l Lock) asset(host string) (Asset, error) {
+	a, ok := l.Platforms[host]
+	if !ok {
+		return a, fmt.Errorf("unsupported host: %s", host)
+	}
+	known := false
+	for _, p := range Platforms {
+		known = known || p == host
+	}
+	if !known || !versionPattern.MatchString(l.Version) || a.File != "tarsc-v"+l.Version+"-"+host+".zip" || !shaPattern.MatchString(a.SHA) || !shaPattern.MatchString(a.BinarySHA) {
+		return a, fmt.Errorf("invalid asset in lock: %s", host)
+	}
+	return a, nil
+}
+
+func Command(action string, args []string, version string) error {
+	switch action {
+	case "install", "uninstall", "resolve", "bundle":
+	default:
+		return manage(action, args, version)
+	}
+	requested := fsVersion(args)
+	if action == "install" && requested {
+		return manage(action, args, version)
+	}
+	fs := flag.NewFlagSet("tarsc "+action, flag.ContinueOnError)
+	lock := fs.String("lock", "", "trusted tarsc.lock (resolve and bundle default to ./tarsc.lock)")
+	assets := fs.String("assets", "", "offline ZIP directory")
+	prefix := fs.String("prefix", "", "installation or staging prefix (default ~/.local)")
+	var aliases []string
+	if action == "install" {
+		fs.Func("alias", "legacy command name, repeatable", func(name string) error {
+			if !validAlias(name) {
+				return fmt.Errorf("unsupported alias %q", name)
+			}
+			aliases = append(aliases, name)
+			return nil
+		})
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if *prefix == "" && (action == "install" || action == "uninstall") && len(aliases) == 0 && *lock == "" && *assets == "" {
+		return manage(action, nil, version)
+	}
+	if *prefix == "" {
+		home, err := os.UserHomeDir()
+		if err != nil && action != "resolve" {
+			return err
+		}
+		*prefix = filepath.Join(home, ".local")
+	}
+	dir, err := filepath.Abs(*prefix)
+	if err != nil {
+		return err
+	}
+	var src, expected string
+	if *lock == "" && *assets == "" && (action == "install" || action == "uninstall") {
+		// Standalone downloads can install themselves without a package tree.
+		src, err = os.Executable()
+		if err != nil {
+			return err
+		}
+		expected, err = fileSHA(src)
+		if err != nil {
+			return err
+		}
+	} else {
+		if *lock == "" {
+			*lock = "tarsc.lock"
+		}
+		raw, err := os.ReadFile(*lock)
+		if err != nil {
+			return err
+		}
+		var l Lock
+		if err = json.Unmarshal(raw, &l); err != nil {
+			return err
+		}
+		if action == "bundle" {
+			path, err := Bundle(dir, *assets, l, raw)
+			if err == nil {
+				fmt.Println(path)
+			}
+			return err
+		}
+		a, err := l.asset(Host())
+		if err != nil {
+			return err
+		}
+		expected = a.BinarySHA
+		if action != "uninstall" {
+			src, err = resolve(l.Version, a, *assets)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if action == "resolve" {
+		fmt.Println(src)
+		return nil
+	}
+	bin := filepath.Join(dir, "bin")
+	if action == "uninstall" {
+		return uninstall(bin, expected)
+	}
+	if err := install(bin, src, expected, aliases); err != nil {
+		return err
+	}
+	fmt.Println(filepath.Join(bin, Exe(Host())))
+	return nil
+}

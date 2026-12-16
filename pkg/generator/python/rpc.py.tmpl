@@ -1,0 +1,80 @@
+# Current.getRequestBuffer() returns only RequestPacket.sBuffer.
+_TUP_VERSION = 3
+_JSON_VERSION = 5
+
+
+def _decode(fields, response):
+    stream = tarscore.TarsInputStream(response.buffer())
+    return tuple(stream.read(coder, tag, True) for _, coder, tag in fields)
+
+
+def _invoke(prx, method, signature, args, context, asynchronous=False, callback=None):
+    params, results = signature
+    stream = tarscore.TarsOutputStream()
+    for (_, coder, tag, _), value in zip((p for p in params if not p[3]), args):
+        stream.write(coder, tag, value)
+    if context is None:
+        context = tarscore.mapcls_context()
+    if asynchronous:
+        mode = tarsconst.TARSNORMAL if callback is not None else tarsconst.TARSONEWAY
+        return prx.tars_invoke_async(mode, method, stream.getBuffer(), context, callback)
+    response = prx.tars_invoke(tarsconst.TARSNORMAL, method, stream.getBuffer(), context)
+    values = _decode(results, response)
+    if len(values) == 1:
+        return values[0]
+    return values or None
+
+
+def _encode(version, fields, values):
+    if version in (2, _TUP_VERSION):
+        stream = tarscore.TarsUniPacket(version)
+    elif version in (_JSON_VERSION, 9):
+        stream = tarscore.JsonOutputStream()
+    else:
+        stream = tarscore.TarsOutputStream()
+    for (name, coder, tag), value in zip(fields, values):
+        if tag and hasattr(value, 'value') and coder.__tars_index__ != 1011:
+            value = value.value
+        if version in (2, _TUP_VERSION):
+            stream.put(coder, name, value)
+            if tag == 0:
+                stream.put(coder, "tars_ret", value)
+        else:
+            stream.write(coder, name if version in (_JSON_VERSION, 9) else tag, value)
+            if tag == 0 and version in (_JSON_VERSION, 9):
+                stream.write(coder, "tars_ret", value)
+    return stream.encode_payload() if version in (2, _TUP_VERSION) else stream.getBuffer()
+
+
+def _dispatch(servant, methods, current, response):
+    name = current.getFuncName()
+    if name not in methods:
+        return tarsconst.TARSSERVERNOFUNCERR
+    params, results = methods[name]
+    version = current.getRequestVersion()
+    data = current.getRequestBuffer()
+    if version in (2, _TUP_VERSION):
+        stream = tarscore.TarsUniPacket(version)
+        stream.decode_payload(data, version)
+        read = stream.get
+    elif version in (_JSON_VERSION, 9):
+        read = tarscore.JsonInputStream(json.loads(data)).read
+    elif version == tarsconst.TARSVERSION:
+        read = tarscore.TarsInputStream(data).read
+    else:
+        return tarsconst.TARSSERVERDECODEERR
+    args = []
+    for field, coder, tag, out in params:
+        value = read(coder, tag if version == tarsconst.TARSVERSION else field, not out, coder())
+        if out and coder.__tars_index__ not in (8, 9, 1011) and not hasattr(value, 'value'):
+            wrapper = coder()
+            wrapper.value = value
+            value = wrapper
+        args.append(value)
+    ret = getattr(servant, name)(*args, current)
+    if current.isResponse():
+        values = [args[tag-1] if tag else ret for _, _, tag in results]
+        response.assign(_encode(version, results, values))
+    return tarsconst.TARSSERVERSUCCESS
+
+

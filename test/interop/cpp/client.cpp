@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <future>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -503,6 +505,26 @@ int main(int argc, char *argv[])
         const InteropCommon::CommonMeta metaA = makeMetaA();
         const InteropCommon::CommonMeta metaB = makeMetaB();
 
+        if (getenv("RPC_PUSH") && string(getenv("RPC_PUSH")) == "1") {
+            struct Callback : InteropTest::ComplexServicePushCallback<InteropTest::PushNotice> {
+                std::promise<string> received;
+                void onPush(const InteropTest::PushNotice &notice) override {
+                    received.set_value(to_string(notice.seq) + notice.text);
+                }
+            };
+            auto cb = new Callback();
+            auto received = cb->received.get_future();
+            prx->tars_set_push_callback(ServantProxyCallbackPtr(cb));
+            auto probe = leafA;
+            probe.iVal = 42;
+            probe.strVal = "interop-push-probe";
+            InteropTest::LeafDetail out;
+            if (prx->echoScalars(probe, out) != probe.iVal ||
+                received.wait_for(chrono::seconds(3)) != future_status::ready ||
+                received.get() != "42push") throw runtime_error("push missing or invalid");
+            cout << "RPC_PUSH_OK" << endl;
+        }
+
         // 0. tars_ping + generated constants verification
         runCase("0. tars_ping", [&]() {
             assertEq(InteropCommon::COMMON_PROTOCOL_VERSION, static_cast<tars::Int32>(1), "COMMON_PROTOCOL_VERSION");
@@ -933,7 +955,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    if (failed > 0)
+    if (failed > 0 || passed != 11)
     {
         std::cerr << "CPP_CLIENT_FAILED " << target
                   << " (passed=" << passed << ", failed=" << failed << ")" << std::endl;

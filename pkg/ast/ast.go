@@ -264,3 +264,19 @@ type Interface struct {
 	LeadingComments  string
 	TrailingComments string
 }
+
+// UnsignedBits returns the original IDL width before parser promotion.
+func (b *BuiltinType) UnsignedBits() int {
+	if !b.IsUnsigned {
+		return 0
+	}
+	switch b.Kind {
+	case KindByte, KindShort:
+		return 8
+	case KindInt:
+		return 16
+	case KindLong:
+		return 32
+	}
+	return 0
+}

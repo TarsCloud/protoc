@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/ast"
-	"github.com/TarsCloud/TarsCpp/tools/tarsc-go/pkg/parser"
+	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
 func TestGenerateKotlinPrimitivesUnsignedConstsEnums(t *testing.T) {
@@ -1048,6 +1048,34 @@ func assertNoForbiddenRefsInCode(t *testing.T, name, code string) {
 	for _, bad := range forbidden {
 		if strings.Contains(code, bad) {
 			t.Errorf("%s contains forbidden reflection/runtime reference %q", name, bad)
+		}
+	}
+}
+
+func TestBooleanStructAndOptionalScalars(t *testing.T) {
+	const idl = `module Conformance {
+  struct Boolean {
+   0 require bool data;
+   1 optional int count = 5;
+   2 optional string label = "a";
+  };
+ };`
+	gen := NewGenerator("")
+	files, err := gen.GenerateFiles(mustParseIDL(t, idl, "booleans.tars"), "booleans")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := mustGetFile(t, files, "conformance/Boolean.kt")
+	for _, want := range []string{
+		"var data: kotlin.Boolean = false",
+		"override fun equals(other: Any?): kotlin.Boolean",
+		"if (this.count != 5) _os.write(this.count, 1)",
+		"this.count = _is.read(5, 1, false)",
+		`if (this.label != "a") _os.write(this.label, 2)`,
+		`this.label = _is.read("a", 2, false)`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("missing %q", want)
 		}
 	}
 }

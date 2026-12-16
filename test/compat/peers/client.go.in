@@ -1,0 +1,21 @@
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"EchoTestServer/tars-protocol/StressTest"
+	"github.com/TarsCloud/TarsGo/tars"
+)
+
+func main() {
+	proxy := new(StressTest.EchoTest)
+	addr := "StressTest.EchoTestServer.EchoTestObj@tcp -h 127.0.0.1 -p " + os.Args[1] + " -t 3000"
+	tars.GetCommunicator().StringToProxy(addr, proxy)
+	var out string
+	ret, err := proxy.Echo("跨语言", &out)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ret, out)
+}

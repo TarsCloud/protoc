@@ -48,8 +48,17 @@ public:
     tars::Int32 echoScalars(
         const InteropTest::LeafDetail &req,
         InteropTest::LeafDetail &rsp,
-        tars::TarsCurrentPtr /*current*/) override
+        tars::TarsCurrentPtr current) override
     {
+        if (req.strVal == "interop-push-probe") {
+            InteropTest::PushNotice msg;
+            msg.seq = req.iVal;
+            msg.text = "push";
+            tars::TarsOutputStream<tars::BufferWriterVector> os;
+            msg.writeTo(os);
+            current->sendPushResponse(0, "onNotice", os);
+        }
+        if (req.strVal == "interop-oneway-probe") std::cerr << "RPC_ONEWAY_EXECUTED" << std::endl;
         rsp = req;
         rsp.iVal = req.iVal + 1;
         rsp.uiVal = req.uiVal + 1;

@@ -1,0 +1,53 @@
+cmake_minimum_required(VERSION 3.16)
+project(tarsc_compat LANGUAGES CXX)
+
+# TarsCpp supplies these targets in a normal SDK build. A standalone
+# build can also use an already installed TarsCpp SDK.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(CMAKE_CXX_STANDARD 11)
+    set(TARS_VERSION "unknown" CACHE STRING "TarsCpp version in generated comments")
+    add_compile_definitions(TARS_VERSION="${TARS_VERSION}")
+    find_path(TARSUTIL_INCLUDE_DIR util/tc_common.h)
+    find_path(TARSTUP_INCLUDE_DIR tup/Tars.h)
+    find_library(TARSUTIL_LIBRARY tarsutil)
+    if(NOT TARSUTIL_INCLUDE_DIR OR NOT TARSUTIL_LIBRARY OR NOT TARSTUP_INCLUDE_DIR)
+        message(FATAL_ERROR "Set CMAKE_PREFIX_PATH to the TarsCpp SDK")
+    endif()
+    find_package(Threads REQUIRED)
+    add_library(tarsutil UNKNOWN IMPORTED)
+    set_target_properties(tarsutil PROPERTIES
+        IMPORTED_LOCATION "${TARSUTIL_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${TARSUTIL_INCLUDE_DIR};${TARSTUP_INCLUDE_DIR}"
+        INTERFACE_LINK_LIBRARIES "Threads::Threads;${CMAKE_DL_LIBS}")
+    if(MSVC)
+        add_compile_options(/utf-8)
+    endif()
+    option(TARS_PROTOBUF "Build pb2tarscpp with installed Protobuf" OFF)
+    if(TARS_PROTOBUF)
+        find_package(Protobuf REQUIRED)
+        set(LIB_PROTOC protobuf::libprotoc)
+        set(LIB_PROTOBUF protobuf::libprotobuf)
+    endif()
+endif()
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+    string(TOUPPER "${config}" config)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${config} "${CMAKE_BINARY_DIR}/bin")
+endforeach()
+
+add_subdirectory(tarsparse)
+function(tars2language name)
+    aux_source_directory(. sources)
+    add_executable(${name} ${sources})
+    target_link_libraries(${name} PRIVATE tarsparse tarsutil)
+    if(TARS_SSL AND ENABLE_SHARED)
+        target_link_libraries(${name} PRIVATE ${LIB_SSL} ${LIB_CRYPTO})
+    endif()
+    install(TARGETS ${name} RUNTIME DESTINATION tools)
+endfunction()
+
+add_subdirectory(tars2case)
+if(TARS_PROTOBUF)
+    add_subdirectory(pb2tarscpp)
+endif()

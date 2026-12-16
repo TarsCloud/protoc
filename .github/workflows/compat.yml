@@ -125,6 +125,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Use CMake 3 for the pinned GoogleTest project
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cmake3"
+          "$RUNNER_TEMP/cmake3/bin/pip" install cmake==3.31.6
+          echo "$RUNNER_TEMP/cmake3/bin" >> "$GITHUB_PATH"
       - name: Fetch locked runtimes including TarsProtocol
         run: |
           while read -r path repo sha; do

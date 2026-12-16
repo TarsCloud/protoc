@@ -12,9 +12,18 @@ $name = "tarsc-v$version-$platform.zip"
 if ($version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$' -or
     $entry.file -cne $name -or $entry.sha256 -notmatch '^[a-f0-9]{64}$' -or
     $entry.binary_sha256 -notmatch '^[a-f0-9]{64}$') { throw "Invalid $platform entry in $lock" }
+# Windows PowerShell may inherit a PowerShell Core module path without Get-FileHash.
+function Get-TarscSha256([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-', '') }
+        finally { $hasher.Dispose() }
+    } finally { $stream.Dispose() }
+}
 function Test-Compiler([string]$Path) {
     return ($Path -and (Test-Path -LiteralPath $Path -PathType Leaf) -and
-        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $entry.binary_sha256)
+        (Get-TarscSha256 $Path) -eq $entry.binary_sha256)
 }
 $tool = $env:TARSC_EXECUTABLE
 if (!$tool) { $tool = $env:TARSC_BIN }
@@ -63,7 +72,7 @@ try {
         if (!$mirror) { $mirror = 'https://github.com/TarsCloud/protoc/releases/download' }
         Invoke-WebRequest -UseBasicParsing -Uri "$($mirror.TrimEnd('/'))/v$version/$name" -OutFile $zip -TimeoutSec 120
     }
-    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $entry.sha256) { throw "ZIP SHA256 mismatch for $name" }
+    if ((Get-TarscSha256 $zip) -ne $entry.sha256) { throw "ZIP SHA256 mismatch for $name" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     $exe = Join-Path $tmp 'tarsc.exe'

@@ -24,7 +24,7 @@ def run(*args, error=None, **extra):
         assert result.returncode and error in result.stderr, result
     else:
         assert result.returncode == 0, result
-        return Path(result.stdout.strip())
+        return Path(result.stdout.strip()).resolve()
 
 
 class Mirror(SimpleHTTPRequestHandler):
@@ -34,7 +34,7 @@ class Mirror(SimpleHTTPRequestHandler):
 
 
 with TemporaryDirectory(prefix="tarsc test ") as tmp:
-    root = Path(tmp)
+    root = Path(tmp).resolve()
     scripts = root / "scripts"
     scripts.mkdir()
     lock = root / "tarsc.lock"

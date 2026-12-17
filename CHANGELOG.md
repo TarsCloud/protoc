@@ -4,6 +4,7 @@
 
 ## 1.1.0 (2026-12-17)
 
+- Keep built-in C++ protocol header guards compatible with existing TarsCpp SDKs.
 - Fixed generation across Windows drives while retaining source ownership checks. Rust enums now default to zero when no IDL default is specified.
 - Ported `tars2case` to Go. Keep using the original command or run `tarsc case` or `tarsc --compat=tars2case` for JSON and web output.
 - Improved multi-file builds, nested response files, dependency lists and descriptor sets. Check names, output paths and source ownership before overwriting generated files.

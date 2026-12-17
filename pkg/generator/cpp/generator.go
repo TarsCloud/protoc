@@ -116,6 +116,16 @@ func (g *Generator) GenerateCode(doc *ast.Document, baseName string) string {
 	sb.WriteString("// **********************************************************************\n\n")
 
 	guardName := compiler.HeaderGuard("CPP", baseName, doc)
+	// Legacy TarsCpp headers include their own copies of the built-in
+	// protocols. Share their guards in either include order, but keep
+	// namespace-aware guards for application IDLs with the same filenames.
+	if len(doc.Namespaces) == 1 && doc.Namespaces[0].Name == "tars" {
+		switch baseName {
+		case "AdminF", "AuthF", "BaseF", "ConfigF", "EndpointF", "LogF",
+			"NodeF", "NotifyF", "PropertyF", "QueryF", "RequestF", "StatF":
+			guardName = "__" + strings.ToUpper(baseName) + "_H_"
+		}
+	}
 	sb.WriteString(fmt.Sprintf("#ifndef %s\n", guardName))
 	sb.WriteString(fmt.Sprintf("#define %s\n\n", guardName))
 

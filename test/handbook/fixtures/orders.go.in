@@ -1,0 +1,62 @@
+package main
+
+import (
+	"example.com/shop/gen/go/accounts"
+	"example.com/shop/gen/go/common"
+	"example.com/shop/gen/go/orders"
+	"example.com/shop/gen/go/shop"
+	"fmt"
+	"github.com/TarsCloud/TarsGo/tars"
+)
+
+func expect(label string, want int32, got int32, err error) {
+	if err != nil || got != want {
+		panic(fmt.Sprintf("%s: want %d, got %d, err %v", label, want, got, err))
+	}
+}
+
+func main() {
+	svc := orders.NewOrderServiceClient("Store.ShopServer.OrderObj@tcp -h 127.0.0.1 -p 10000", tars.NewCommunicator())
+	create := func(id, buyer, amount int64, want int32) {
+		code, err := svc.CreateOrder(&shop.OrderInfo{Id: id, Buyer: accounts.Buyer{Id: buyer, Name: "买家🙂"}, AmountCents: amount})
+		expect(fmt.Sprintf("create %d/%d/%d", id, buyer, amount), want, code, err)
+	}
+	for _, bad := range []int64{-1, 0} {
+		create(bad, 7, 100, -1)
+		create(44, bad, 100, -1)
+		create(44, 7, bad, -1)
+	}
+	create(44, 7, 100, 0)
+	create(44, 8, 200, -3)
+	var saved shop.OrderInfo
+	code, err := svc.GetOrder(44, &saved)
+	expect("read original", 0, code, err)
+	if saved.AmountCents != 100 || saved.Buyer.Id != 7 || saved.Buyer.Name != "买家🙂" {
+		panic("duplicate changed original")
+	}
+	page := func(offset, limit int32, want int32, ids ...int64) {
+		var out []shop.OrderInfo
+		code, err := svc.GetOrders([]int64{43, 42, 43, 999}, &common.Page{Offset: offset, Limit: limit}, &out)
+		expect(fmt.Sprintf("page %d/%d", offset, limit), want, code, err)
+		if code != 0 {
+			return
+		}
+		if len(out) != len(ids) {
+			panic("wrong page size")
+		}
+		for i, id := range ids {
+			if out[i].Id != id {
+				panic("wrong page order")
+			}
+		}
+	}
+	page(-1, 1, -1)
+	page(0, 0, -1)
+	page(0, 101, -1)
+	page(0, 1, 0, 43)
+	page(0, 3, 0, 43, 42, 43)
+	page(2, 2, -2)
+	page(4, 100, 0)
+	page(5, 1, 0)
+	fmt.Println("order boundaries OK")
+}

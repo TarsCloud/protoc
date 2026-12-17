@@ -2,6 +2,7 @@ package kotlin
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1076,6 +1077,31 @@ func TestBooleanStructAndOptionalScalars(t *testing.T) {
 	} {
 		if !strings.Contains(code, want) {
 			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestDefaultConstructorSlotLimit(t *testing.T) {
+	// 124 wide primitives, four masks, receiver and marker use 254 slots.
+	for _, tc := range []struct {
+		extra string
+		data  bool
+	}{
+		{"124 require int last;", true},
+		{"124 require double last;", false},
+	} {
+		var fields strings.Builder
+		for i := 0; i < 124; i++ {
+			fmt.Fprintf(&fields, "%d require long p%d;", i, i)
+		}
+		idl := "module Demo { struct Wide {" + fields.String() + tc.extra + "};};"
+		files, err := NewGenerator("").GenerateFiles(mustParseIDL(t, idl, "wide.tars"), "wide")
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := mustGetFile(t, files, "demo/Wide.kt")
+		if strings.Contains(code, "data class Wide") != tc.data || !strings.Contains(code, "var last:") {
+			t.Fatalf("incorrect constructor for %s", tc.extra)
 		}
 	}
 }

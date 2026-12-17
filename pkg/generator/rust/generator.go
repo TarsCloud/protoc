@@ -27,7 +27,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -38,6 +37,8 @@ import (
 // Generator generates Rust code from Tars IDL ASTs.
 type Generator struct {
 	baseDir string
+	deps    []*compiler.FileDescriptor
+	owners  map[string]string
 	// Per-document symbol tables populated in Generate.
 	enums   map[string]*ast.Enum   // "Ns::Name" and "Name" -> *ast.Enum
 	structs map[string]*ast.Struct // "Ns::Name" and "Name" -> *ast.Struct
@@ -57,9 +58,25 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangFileExt:     ".rs",
 		Features:        compiler.FeatureDescriptorPool,
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			if err := req.ValidateFileIdentifiers("Rust"); err != nil {
+				return err
+			}
+			if err := validateNames(req); err != nil {
+				return err
+			}
+			if err := req.ValidateFlatNames(); err != nil {
+				return err
+			}
 			g := NewGenerator("")
-			code := g.GenerateCode(req.Document)
-			return ctx.WriteFile(req.BaseName+".rs", []byte(code))
+			doc, err := req.ResolvedDocument(false)
+			if err != nil {
+				return err
+			}
+			if req.File != nil {
+				g.deps = req.File.TransitiveDeps
+			}
+			code := "// tarsc rust module: " + rustName(req.BaseName) + "\n" + g.GenerateCode(doc)
+			return req.WriteSource(ctx, req.BaseName+".rs", []byte(code))
 		},
 	}
 }
@@ -79,7 +96,22 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 // GenerateCode renders the complete Rust source for `doc` as a string.
 func (g *Generator) GenerateCode(doc *ast.Document) string {
 	g.indexDocument(doc)
-	merged := mergeNamespaces(doc.Namespaces)
+	// A namespace may span several siblings. Resolve the defining file
+	// instead of following a private glob import through an intermediate file.
+	g.owners = make(map[string]string)
+	for _, dep := range g.deps {
+		base := strings.TrimSuffix(filepath.Base(dep.Name), filepath.Ext(dep.Name))
+		for _, ns := range dep.Document.Namespaces {
+			path := "super::super::" + escapeRustIdent(toSnakeCase(base)) + "::" + escapeRustIdent(toSnakeCase(ns.Name)) + "::"
+			for _, s := range ns.Structs {
+				g.owners[ns.Name+"::"+s.Name] = path
+			}
+			for _, e := range ns.Enums {
+				g.owners[ns.Name+"::"+e.Name] = path
+			}
+		}
+	}
+	merged := doc.MergedNamespaces()
 
 	var sb strings.Builder
 
@@ -169,30 +201,6 @@ func (g *Generator) indexDocument(doc *ast.Document) {
 	}
 }
 
-func mergeNamespaces(namespaces []*ast.Namespace) []*ast.Namespace {
-	var result []*ast.Namespace
-	byName := make(map[string]*ast.Namespace)
-	for _, ns := range namespaces {
-		if existing, ok := byName[ns.Name]; ok {
-			existing.Consts = append(existing.Consts, ns.Consts...)
-			existing.Enums = append(existing.Enums, ns.Enums...)
-			existing.Structs = append(existing.Structs, ns.Structs...)
-			existing.Interfaces = append(existing.Interfaces, ns.Interfaces...)
-			continue
-		}
-		cloned := &ast.Namespace{
-			Name:       ns.Name,
-			Consts:     append([]*ast.Const(nil), ns.Consts...),
-			Enums:      append([]*ast.Enum(nil), ns.Enums...),
-			Structs:    append([]*ast.Struct(nil), ns.Structs...),
-			Interfaces: append([]*ast.Interface(nil), ns.Interfaces...),
-		}
-		byName[ns.Name] = cloned
-		result = append(result, cloned)
-	}
-	return result
-}
-
 func docHasTypesOrInterfaces(namespaces []*ast.Namespace) bool {
 	for _, ns := range namespaces {
 		if len(ns.Enums) > 0 || len(ns.Structs) > 0 || len(ns.Interfaces) > 0 {
@@ -251,6 +259,16 @@ func (g *Generator) generateNamespace(sb *strings.Builder, ns *ast.Namespace) {
 	modName := escapeRustIdent(toSnakeCase(ns.Name))
 	sb.WriteString(fmt.Sprintf("pub mod %s {\n", modName))
 	sb.WriteString("    use super::*;\n\n")
+	// A local pub mod hides the same module imported by the file-level glob.
+	for _, dep := range g.deps {
+		for _, other := range dep.Document.Namespaces {
+			if other.Name == ns.Name {
+				base := strings.TrimSuffix(filepath.Base(dep.Name), filepath.Ext(dep.Name))
+				fmt.Fprintf(sb, "    use super::super::%s::%s::*;\n", escapeRustIdent(toSnakeCase(base)), modName)
+				break
+			}
+		}
+	}
 
 	// Consts
 	for _, c := range ns.Consts {
@@ -332,11 +350,9 @@ func (g *Generator) generateEnum(e *ast.Enum) string {
 	// Default
 	sb.WriteString(fmt.Sprintf("    impl Default for %s {\n", enumName))
 	sb.WriteString("        fn default() -> Self {\n")
-	if len(e.Members) > 0 {
-		sb.WriteString(fmt.Sprintf("            Self::%s\n", escapeRustIdent(e.Members[0].Name)))
-	} else {
-		sb.WriteString("            Self(0)\n")
-	}
+	// Missing fields without an IDL default use wire zero, even when
+	// the first declared value is nonzero or zero has no named member.
+	sb.WriteString("            Self(0)\n")
 	sb.WriteString("        }\n")
 	sb.WriteString("    }\n\n")
 
@@ -408,11 +424,7 @@ func (g *Generator) generateStruct(s *ast.Struct, currentNs string) string {
 	}
 
 	// Sort fields by ascending Tag for wire encoding & decoding without mutating AST.
-	sortedFields := make([]*ast.Field, len(s.Fields))
-	copy(sortedFields, s.Fields)
-	sort.SliceStable(sortedFields, func(i, j int) bool {
-		return sortedFields[i].Tag < sortedFields[j].Tag
-	})
+	sortedFields := s.WireFields()
 
 	// Inherent helpers: decode_into, __to_tars_json, __from_tars_json
 	sb.WriteString(fmt.Sprintf("    impl %s {\n", structName))
@@ -1680,6 +1692,9 @@ func (g *Generator) toRustType(t ast.Type, currentNs string) string {
 		return fmt.Sprintf("HashMap<%s, %s>", g.toRustType(v.KeyType, currentNs), g.toRustType(v.ValueType, currentNs))
 	case *ast.CustomType:
 		typeName := escapeRustIdent(v.TypeName_)
+		if path := g.owners[v.ResolvedSID]; path != "" {
+			return path + typeName
+		}
 		if v.Namespace == "" || v.Namespace == currentNs {
 			return typeName
 		}

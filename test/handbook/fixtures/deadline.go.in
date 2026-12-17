@@ -1,0 +1,27 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"example.com/hello/gen/go/testapp"
+	"github.com/TarsCloud/TarsGo/tars"
+)
+
+func main() {
+	svc := testapp.NewHelloClient("TestApp.HelloServer.HelloObj@tcp -h 127.0.0.1 -p 10000", tars.NewCommunicator())
+	for _, want := range []error{context.DeadlineExceeded, context.Canceled} {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		if want == context.Canceled {
+			cancel()
+		}
+		_, err := svc.HelloWithContext(ctx, 1, "Tars")
+		cause := ctx.Err()
+		cancel()
+		if err == nil || cause != want {
+			panic(fmt.Sprintf("want %v, got %v, rpc %v", want, cause, err))
+		}
+	}
+	fmt.Println("deadline and cancel OK")
+}

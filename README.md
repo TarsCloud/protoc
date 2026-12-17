@@ -2,7 +2,7 @@
 
 [Homebrew, APT, WinGet and automatic releases](docs/release.md)
 
-[中文](README.zh.md) · [Candidate installation and legacy CLI limits](docs/distribution.md) · [Migration and rollback (preview)](docs/migration.md) · [Codec conformance tests (Chinese)](test/conformance/README.md)
+[中文](README.zh.md) · [Candidate installation and legacy CLI limits](docs/distribution.md) · [Migration and rollback (preview)](docs/migration.md) · [Codec conformance tests (Chinese)](test/conformance/README.md) · [Handbook regression tests (Chinese)](test/handbook/README.md)
 
 [Building and using the C++ compatibility tools](docs/other-tools.md)
 

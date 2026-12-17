@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TarsCloud/protoc/pkg/compiler"
 	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
@@ -16,13 +17,23 @@ import (
 // its dependencies, preserving comments and the legacy CRLF output format.
 func merge(args []string, stdout io.Writer) error {
 	var output string
-	var roots []string
+	var roots, includes []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--help" || arg == "-h":
-			_, err := fmt.Fprintln(stdout, "tarsmerge [--out=FILE] INPUT.tars ...")
+			_, err := fmt.Fprintln(stdout, "tarsmerge [-I DIR] [--out=FILE] INPUT.tars ...")
 			return err
+		case strings.HasPrefix(arg, "-I"):
+			dir := strings.TrimPrefix(strings.TrimPrefix(arg, "-I"), "=")
+			if arg == "-I" && i+1 < len(args) {
+				i++
+				dir = args[i]
+			}
+			if dir == "" {
+				return errors.New("missing -I directory")
+			}
+			includes = append(includes, dir)
 		case arg == "--out" || strings.HasPrefix(arg, "--out="):
 			if arg == "--out" {
 				i++
@@ -45,11 +56,16 @@ func merge(args []string, stdout io.Writer) error {
 	if len(roots) == 0 {
 		return errors.New("expected at least one .tars file")
 	}
+	tree, err := compiler.InputTree(roots, includes, nil)
+	if err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	var buf bytes.Buffer
-	var visit func(string) error
-	visit = func(name string) error {
-		path, err := filepath.Abs(name)
+	importer := compiler.NewImporter(tree, nil)
+	var visit func(string, string) error
+	visit = func(name, parent string) error {
+		data, path, _, err := importer.OpenSource(name, parent)
 		if err != nil {
 			return err
 		}
@@ -60,10 +76,6 @@ func merge(args []string, stdout io.Writer) error {
 			return nil
 		}
 		seen[path] = false
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
 		p := parser.NewParser(string(data), path, nil)
 		p.SetSkipIncludeLoads(true)
 		doc, err := p.Parse()
@@ -74,10 +86,7 @@ func merge(args []string, stdout io.Writer) error {
 		omit := map[int]bool{}
 		for _, inc := range doc.IncludeDecls {
 			child := strings.Trim(inc.Path, "\"")
-			if !filepath.IsAbs(child) {
-				child = filepath.Join(filepath.Dir(path), child)
-			}
-			if err := visit(child); err != nil {
+			if err := visit(child, filepath.Dir(path)); err != nil {
 				return err
 			}
 			for n := inc.Span.StartLine; n <= inc.Span.EndLine; n++ {
@@ -108,7 +117,7 @@ func merge(args []string, stdout io.Writer) error {
 		return nil
 	}
 	for _, name := range roots {
-		if err := visit(name); err != nil {
+		if err := visit(name, ""); err != nil {
 			return err
 		}
 	}

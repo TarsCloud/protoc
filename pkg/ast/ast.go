@@ -12,6 +12,8 @@
 // Package ast defines the Abstract Syntax Tree for Tars IDL
 package ast
 
+import "sort"
+
 // SourceSpan records the source file and 1-based line/column range of an AST node.
 type SourceSpan struct {
 	File      string `json:"file,omitempty"`
@@ -279,4 +281,59 @@ func (b *BuiltinType) UnsignedBits() int {
 		return 32
 	}
 	return 0
+}
+
+// WireFields returns the ordered view needed by forward-only binary readers.
+// The original slice controls public constructors and source reflection.
+func (s *Struct) WireFields() []*Field {
+	fields := append([]*Field(nil), s.Fields...)
+	sort.SliceStable(fields, func(i, j int) bool { return fields[i].Tag < fields[j].Tag })
+	return fields
+}
+
+// MergedNamespaces groups repeated module blocks within one source for
+// backends that emit one file per module. Keep the parsed blocks intact for
+// source diagnostics and descriptor export.
+func (d *Document) MergedNamespaces() []*Namespace {
+	var result []*Namespace
+	byName := make(map[string]*Namespace)
+	for _, ns := range d.Namespaces {
+		dst := byName[ns.Name]
+		if dst == nil {
+			dst = &Namespace{Name: ns.Name, Span: ns.Span}
+			byName[ns.Name] = dst
+			result = append(result, dst)
+		}
+		dst.LeadingComments += ns.LeadingComments
+		dst.TrailingComments += ns.TrailingComments
+		dst.Consts = append(dst.Consts, ns.Consts...)
+		dst.Enums = append(dst.Enums, ns.Enums...)
+		dst.Structs = append(dst.Structs, ns.Structs...)
+		dst.Interfaces = append(dst.Interfaces, ns.Interfaces...)
+		dst.KeyDecls = append(dst.KeyDecls, ns.KeyDecls...)
+	}
+	return result
+}
+
+// EnumsFirst separates enum declarations from their consumers across modules.
+// Both C++ and TypeScript allow namespaces to be reopened. Keep the original
+// AST intact for other generators and for descriptor serialization.
+func EnumsFirst(blocks []*Namespace) []*Namespace {
+	if len(blocks) < 2 {
+		return blocks
+	}
+	var result []*Namespace
+	for _, n := range blocks {
+		if len(n.Enums) > 0 {
+			result = append(result, &Namespace{Name: n.Name, Enums: n.Enums})
+		}
+	}
+	for _, n := range blocks {
+		rest := *n
+		rest.Enums = nil
+		if len(rest.Structs)+len(rest.Consts)+len(rest.Interfaces) > 0 || len(n.Enums) == 0 {
+			result = append(result, &rest)
+		}
+	}
+	return result
 }

@@ -1,0 +1,64 @@
+package main
+
+import (
+	"context"
+	"example.com/hello/gen/after"
+	"example.com/hello/gen/before"
+	"github.com/TarsCloud/TarsGo/tars/model"
+	"github.com/TarsCloud/TarsGo/tars/protocol/res/basef"
+	"github.com/TarsCloud/TarsGo/tars/protocol/res/requestf"
+	"github.com/TarsCloud/TarsGo/tars/util/tools"
+
+	"example.com/hello/gen/changes"
+	old "example.com/hello/gen/v1/demo"
+	"fmt"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+)
+
+// Route the old proxy's actual request bytes to the new dispatcher in memory.
+type loopback struct{ model.Servant }
+type window struct{}
+
+func (window) Width(end, start int32) (int32, error) { return end - start, nil }
+
+func (loopback) TarsInvoke(ctx context.Context, _ byte, method string, data []byte,
+	_, _ map[string]string, resp *requestf.ResponsePacket) error {
+	req := &requestf.RequestPacket{
+		IVersion: basef.TARSVERSION, SFuncName: method, SBuffer: tools.ByteToInt8(data),
+	}
+	return new(after.Window).Dispatch(ctx, window{}, req, resp, false)
+}
+
+func main() {
+	client := new(before.Window)
+	client.SetServant(loopback{})
+	if width, err := client.Width(10, 30); err != nil || width != -20 {
+		panic(fmt.Sprintf("reordered arguments: width=%d err=%v", width, err))
+	}
+
+	src := old.UserInfo{Id: 42, Name: "Tars", Status: old.UserStatus(77)}
+	buf := codec.NewBuffer()
+	if err := src.WriteTo(buf); err != nil {
+		panic(err)
+	}
+	type decoder interface{ ReadFrom(*codec.Reader) error }
+	read := func(dst decoder) error { return dst.ReadFrom(codec.NewReader(buf.ToBytes())) }
+	for _, dst := range []decoder{&changes.Required{}, &changes.Moved{}, &changes.WrongType{}} {
+		if read(dst) == nil {
+			panic(fmt.Sprintf("expected decode failure for %T", dst))
+		}
+	}
+	var reused changes.Reused
+	if read(&reused) != nil || reused.Email != src.Name {
+		panic("tag reuse")
+	}
+	var defaults changes.Defaulted
+	if read(&defaults) != nil || defaults.Nickname != "Guest" {
+		panic("changed default")
+	}
+	var unknown old.UserInfo
+	if read(&unknown) != nil || unknown.Status != 77 {
+		panic("unknown enum")
+	}
+	fmt.Println("evolution risks OK")
+}

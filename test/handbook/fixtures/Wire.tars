@@ -1,0 +1,17 @@
+module Wire {
+    struct Item {
+        2 require int id;
+        1 optional string name;
+    };
+    struct Envelope {
+        0 require int id;
+        1 optional Item child;
+        2 optional vector<string> labels;
+    };
+    struct Packet {
+        255 require long seq;
+        16 require map<string,string> attrs;
+        15 require vector<string> tags;
+        3 require Item item;
+    };
+};

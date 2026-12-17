@@ -117,7 +117,7 @@ func generateTup(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) 
 				p("        public %s %s { get; set; }%s", tupType(f.Type), f.Name, initial)
 			}
 			p("        public override void WriteTo(Tup.Tars.TarsOutputStream output) {")
-			for _, f := range s.Fields {
+			for _, f := range s.WireFields() {
 				// Use the SimpleList overload while preserving the public List<byte> API.
 				if tupType(f.Type) == "System.Collections.Generic.List<byte>" {
 					p("            if (this.%s != null) output.Write(this.%s.ToArray(), %d);", f.Name, f.Name, f.Tag)
@@ -129,7 +129,7 @@ func generateTup(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) 
 			}
 			p("        }")
 			p("        public override void ReadFrom(Tup.Tars.TarsInputStream input) {")
-			for _, f := range s.Fields {
+			for _, f := range s.WireFields() {
 				typ := tupType(f.Type)
 				if typ == "System.Collections.Generic.List<byte>" {
 					p("            var bytes%d = input.Read((byte[])null, %d, %t);", f.Tag, f.Tag, f.IsRequired)

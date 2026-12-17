@@ -1,0 +1,23 @@
+package main
+
+import (
+	"example.com/hello/gen/go/demo"
+	"fmt"
+	"github.com/TarsCloud/TarsGo/tars"
+	"math"
+)
+
+func main() {
+	client := demo.NewUserServiceClient("TestApp.HelloServer.UserObj@tcp -h 127.0.0.1 -p 10001", tars.NewCommunicator())
+	for _, id := range []int64{1 << 53, -(1 << 53), 9007199254740993, math.MaxInt64, math.MinInt64} {
+		var row demo.UserInfo
+		if code, err := client.GetUser(id, &row); err != nil || code != -2 {
+			panic(fmt.Sprintf("getUser(%d) code=%d err=%v", id, code, err))
+		}
+		var rows []demo.UserInfo
+		if code, err := client.GetUsers([]int64{42, id}, &rows); err != nil || code != -2 {
+			panic(fmt.Sprintf("getUsers(%d) code=%d err=%v", id, code, err))
+		}
+	}
+	fmt.Println("unsafe ids rejected")
+}

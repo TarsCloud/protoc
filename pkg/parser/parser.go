@@ -885,7 +885,10 @@ func (p *Parser) parseEnum() error {
 			p.advance()
 			if p.check(lexer.TOKEN_INTEGER) {
 				memberEnd = p.current()
-				val, _ := strconv.ParseInt(memberEnd.Value, 0, 64)
+				val, err := strconv.ParseInt(memberEnd.Value, 0, 64)
+				if err != nil {
+					return p.error("invalid enum integer %q", memberEnd.Value)
+				}
 				p.advance()
 				member.HasValue = true
 				member.Value = val
@@ -1007,6 +1010,17 @@ func (p *Parser) parseConstValue() (string, error) {
 
 	switch token.Type {
 	case lexer.TOKEN_INTEGER, lexer.TOKEN_FLOAT_LITERAL:
+		// Preserve the IDL base-0 interpretation even in languages without
+		// C-style octal literals (or where 010 means decimal ten).
+		digits := strings.TrimLeft(token.Value, "+-")
+		if token.Type == lexer.TOKEN_INTEGER && len(digits) > 1 && digits[0] == '0' && digits[1] != 'x' && digits[1] != 'X' {
+			n, err := strconv.ParseInt(token.Value, 0, 64)
+			if err != nil {
+				return "", p.error("invalid octal integer %q", token.Value)
+			}
+			p.advance()
+			return strconv.FormatInt(n, 10), nil
+		}
 		p.advance()
 		return token.Value, nil
 	case lexer.TOKEN_STRING_LITERAL:

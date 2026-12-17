@@ -1,0 +1,14 @@
+module Box {
+    enum State { OK = 0, BAD = 1 };
+    struct Child { 0 require int id; };
+    struct Packet {
+        0 require vector<State> states;
+        1 require vector<vector<int> > groups;
+        2 require map<string, State> flags;
+        3 require map<string, vector<int> > counts;
+        4 require vector<map<string, string> > entries;
+        5 require vector<vector<byte> > blobs;
+        6 require vector<Child> items;
+        7 require Child child;
+    };
+};

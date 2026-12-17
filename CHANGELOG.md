@@ -2,6 +2,14 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
+## 1.1.0 (2026-12-17)
+
+- Ported `tars2case` to Go. Keep using the original command or run `tarsc case` or `tarsc --compat=tars2case` for JSON and web output.
+- Improved multi-file builds, nested response files, dependency lists and descriptor sets. Check names, output paths and source ownership before overwriting generated files.
+- Fixed cross-file references, defaults and identifiers across language generators. C++ proxies forward `routekey` in request status, and `pb2tarscpp` writes through the Protobuf generator context.
+- Added [developer handbook regression tests](test/handbook/README.md) and expanded C# codec and Python response packet coverage.
+- Added live Homebrew and APT installation checks and detection of unsigned WinGet contributor agreements.
+
 ## 1.0.0
 
 - [Installation guide](docs/release.md) for seven host packages, Homebrew, APT and WinGet.

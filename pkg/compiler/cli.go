@@ -16,8 +16,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -131,6 +131,7 @@ type parsedCLIOptions struct {
 	inputFiles        []string
 	descriptorSetOut  string
 	descriptorSetIn   []string
+	argFiles          []string
 	includeImports    bool
 	includeSourceInfo bool
 	dependencyOut     string
@@ -151,7 +152,8 @@ type parsedCLIOptions struct {
 
 // Run executes the CLI against args (excluding argv[0]) and returns the process exit code.
 func (c *CommandLineInterface) Run(args []string) int {
-	expanded, err := ExpandArgFiles(args)
+	var paths []string
+	expanded, err := expandArgFilesRec(args, nil, &paths)
 	if err != nil {
 		c.printError("%v", err)
 		return 1
@@ -163,6 +165,7 @@ func (c *CommandLineInterface) Run(args []string) int {
 		return 1
 	}
 
+	opts.argFiles = paths
 	if opts.noColor {
 		c.disableColors()
 	}
@@ -249,6 +252,16 @@ func (c *CommandLineInterface) Run(args []string) int {
 		return 1
 	}
 
+	// A positional input, response file and glob may select the same descriptor.
+	seenInputs := make(map[*FileDescriptor]bool)
+	unique := primaryFiles[:0]
+	for _, fd := range primaryFiles {
+		if !seenInputs[fd] {
+			unique = append(unique, fd)
+			seenInputs[fd] = true
+		}
+	}
+	primaryFiles = unique
 	if opts.verbose {
 		c.printInfo("Tars IDL Compiler v%s", c.version)
 		c.printInfo("输入文件: %d 个", len(primaryFiles))
@@ -298,6 +311,8 @@ func (c *CommandLineInterface) Run(args []string) int {
 				}
 				req := &GenerateRequest{
 					OutputTarget: out.target,
+					Language:     gen.Name(),
+					PrimaryFiles: primaryFiles,
 					FileName:     fd.Name,
 					BaseName:     baseName,
 					Document:     fd.Document,
@@ -383,7 +398,11 @@ func (c *CommandLineInterface) Run(args []string) int {
 
 	// Write --dependency_out Makefile dependency file if requested.
 	if opts.dependencyOut != "" {
-		if err := writeDependencyFile(opts.dependencyOut, allGeneratedOutputs, primaryFiles); err != nil {
+		targets := allGeneratedOutputs
+		if opts.descriptorSetOut != "" {
+			targets = append(targets, opts.descriptorSetOut)
+		}
+		if err := writeDependencyFile(opts.dependencyOut, targets, buildInputs(opts, primaryFiles)); err != nil {
 			c.printError("写入依赖文件 %q 失败: %v", opts.dependencyOut, err)
 			return 1
 		}
@@ -418,6 +437,16 @@ func (c *CommandLineInterface) loadFromSourceFiles(
 	rawIncludes []string,
 	collector *parser.ListErrorCollector,
 ) (*DescriptorPool, []*FileDescriptor, error) {
+	tree, err := InputTree(inputFiles, rawIncludes, collector)
+	if err != nil {
+		return nil, nil, err
+	}
+	im := NewImporter(tree, collector)
+	return im.Import(inputFiles...)
+}
+
+// InputTree shares explicit mappings and implicit input directories with merge.
+func InputTree(inputFiles, rawIncludes []string, collector parser.ErrorCollector) (*parser.DiskSourceTree, error) {
 	tree := parser.NewDiskSourceTree()
 	seenDir := make(map[string]bool)
 
@@ -453,17 +482,16 @@ func (c *CommandLineInterface) loadFromSourceFiles(
 	// Also map each input file's directory so sibling #includes resolve smoothly.
 	for _, inputFile := range inputFiles {
 		if _, err := os.Stat(inputFile); os.IsNotExist(err) {
-			return nil, nil, fmt.Errorf("文件不存在: %s", inputFile)
+			return nil, fmt.Errorf("文件不存在: %s", inputFile)
 		}
 		ext := strings.ToLower(filepath.Ext(inputFile))
-		if ext != ".tars" {
+		if collector != nil && ext != ".tars" {
 			collector.AddWarning(inputFile, 0, 0, fmt.Sprintf("file %q does not have .tars extension", inputFile))
 		}
 		addRoot("", filepath.Dir(inputFile))
 	}
 
-	im := NewImporter(tree, collector)
-	return im.Import(inputFiles...)
+	return tree, nil
 }
 
 func (c *CommandLineInterface) loadFromDescriptorSets(
@@ -472,23 +500,28 @@ func (c *CommandLineInterface) loadFromDescriptorSets(
 	collector *parser.ListErrorCollector,
 ) (*DescriptorPool, []*FileDescriptor, error) {
 	merged := &FileDescriptorSet{FormatVersion: DescriptorSetFormatVersion}
-	seenName := make(map[string]bool)
+	publisher := map[string]string{}
+	seenName := make(map[string]*FileDescriptorData)
 
-	for _, rawPath := range dsPaths {
-		for _, p := range strings.Split(rawPath, string(os.PathListSeparator)) {
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
+	for _, p := range dsPaths {
+		ds, err := ReadDescriptorSetFile(p)
+		if err != nil {
+			return nil, nil, err
+		}
+		local := make(map[string]bool)
+		for _, f := range ds.Files {
+			if f == nil || f.Name == "" {
+				return nil, nil, fmt.Errorf("invalid descriptor in %s", p)
 			}
-			ds, err := ReadDescriptorSetFile(p)
-			if err != nil {
-				return nil, nil, err
+			prior := seenName[f.Name]
+			if local[f.Name] || prior != nil && !reflect.DeepEqual(protocolDefinition(prior), protocolDefinition(f)) {
+				return nil, nil, fmt.Errorf("duplicate descriptor name %q in %s", f.Name, p)
 			}
-			for _, f := range ds.Files {
-				if f != nil && !seenName[f.Name] {
-					seenName[f.Name] = true
-					merged.Files = append(merged.Files, f)
-				}
+			local[f.Name] = true
+			if prior == nil {
+				publisher[f.Name] = p
+				seenName[f.Name] = f
+				merged.Files = append(merged.Files, f)
 			}
 		}
 	}
@@ -498,22 +531,18 @@ func (c *CommandLineInterface) loadFromDescriptorSets(
 		return pool, allFDs, err
 	}
 
+	for _, fd := range allFDs {
+		fd.descriptorPath = publisher[fd.Name]
+	}
 	if len(requestedFiles) == 0 {
 		return pool, allFDs, nil
 	}
 
 	var selected []*FileDescriptor
 	for _, reqName := range requestedFiles {
-		fd := pool.FindFile(reqName)
-		if fd == nil {
-			// Fallback: match by basename
-			reqBase := path.Base(strings.ReplaceAll(reqName, "\\", "/"))
-			for _, cand := range allFDs {
-				if path.Base(strings.ReplaceAll(cand.Name, "\\", "/")) == reqBase {
-					fd = cand
-					break
-				}
-			}
+		fd, err := descriptorByName(pool.filesByName, reqName)
+		if err != nil {
+			return pool, nil, fmt.Errorf("ambiguous descriptor %q; specify the full virtual path", reqName)
 		}
 		if fd == nil {
 			return pool, nil, fmt.Errorf("file %q not found in --descriptor_set_in", reqName)
@@ -758,7 +787,13 @@ func (c *CommandLineInterface) parseArgs(args []string) (*parsedCLIOptions, erro
 			if err != nil {
 				return nil, err
 			}
-			opts.descriptorSetIn = append(opts.descriptorSetIn, v)
+			for _, file := range strings.Split(v, string(os.PathListSeparator)) {
+				file = strings.TrimSpace(file)
+				if file == "" {
+					return nil, fmt.Errorf("empty path in --descriptor_set_in")
+				}
+				opts.descriptorSetIn = append(opts.descriptorSetIn, file)
+			}
 		case "manifest", "manifest_out":
 			v, err := getVal()
 			if err != nil {
@@ -857,10 +892,10 @@ func isASCIIAlpha(b byte) bool {
 // ExpandArgFiles expands `@<filename>` response files recursively with cycle detection,
 // mirroring `protoc @argfile`.
 func ExpandArgFiles(args []string) ([]string, error) {
-	return expandArgFilesRec(args, nil)
+	return expandArgFilesRec(args, nil, nil)
 }
 
-func expandArgFilesRec(args []string, active []string) ([]string, error) {
+func expandArgFilesRec(args []string, active []string, paths *[]string) ([]string, error) {
 	var out []string
 	for _, arg := range args {
 		if !strings.HasPrefix(arg, "@") || len(arg) == 1 {
@@ -871,6 +906,9 @@ func expandArgFilesRec(args []string, active []string) ([]string, error) {
 		absPath, err := filepath.Abs(filePath)
 		if err != nil {
 			absPath = filepath.Clean(filePath)
+		}
+		if real, err := filepath.EvalSymlinks(absPath); err == nil {
+			absPath = real
 		}
 		for _, prev := range active {
 			if prev == absPath {
@@ -895,7 +933,10 @@ func expandArgFilesRec(args []string, active []string) ([]string, error) {
 			fileArgs = append(fileArgs, tokens...)
 		}
 
-		nested, err := expandArgFilesRec(fileArgs, append(active, absPath))
+		if paths != nil {
+			*paths = append(*paths, filepath.Clean(filePath))
+		}
+		nested, err := expandArgFilesRec(fileArgs, append(active, absPath), paths)
 		if err != nil {
 			return nil, err
 		}
@@ -959,18 +1000,11 @@ func splitArgLine(line string) ([]string, error) {
 	return args, nil
 }
 
-func writeDependencyFile(depFile string, outputs []string, primaries []*FileDescriptor) error {
-	target := "tarsc.out"
-	if len(outputs) > 0 {
-		target = outputs[0]
-	} else if len(primaries) > 0 {
-		target = primaries[0].Name
-	}
-
+// Logical names in a descriptor set need not exist on the build machine.
+func buildInputs(opts *parsedCLIOptions, primaries []*FileDescriptor) []string {
 	seen := make(map[string]bool)
 	var deps []string
 	addDep := func(p string) {
-		p = strings.TrimSpace(p)
 		if p == "" || seen[p] {
 			return
 		}
@@ -978,29 +1012,42 @@ func writeDependencyFile(depFile string, outputs []string, primaries []*FileDesc
 		deps = append(deps, p)
 	}
 
-	for _, fd := range primaries {
-		if fd.DiskPath != "" {
-			addDep(fd.DiskPath)
-		} else {
-			addDep(fd.Name)
+	for _, arg := range opts.argFiles {
+		addDep(arg)
+	}
+	if len(opts.descriptorSetIn) > 0 {
+		for _, name := range opts.descriptorSetIn {
+			addDep(name)
 		}
+		return deps
+	}
+	for _, fd := range primaries {
+		addDep(fd.DiskPath)
 		for _, dep := range fd.TransitiveDeps {
-			if dep.DiskPath != "" {
-				addDep(dep.DiskPath)
-			} else {
-				addDep(dep.Name)
-			}
+			addDep(dep.DiskPath)
 		}
 	}
+	return deps
+}
 
+func writeDependencyFile(depFile string, outputs, deps []string) error {
+	if len(outputs) == 0 {
+		return fmt.Errorf("--dependency_out requires code or descriptor output")
+	}
 	escapeMake := func(s string) string {
+		s = strings.ReplaceAll(s, "$", "$$")
 		s = strings.ReplaceAll(s, " ", `\ `)
 		s = strings.ReplaceAll(s, "#", `\#`)
 		return s
 	}
 
 	var sb strings.Builder
-	sb.WriteString(escapeMake(target))
+	for i, target := range outputs {
+		if i > 0 {
+			sb.WriteByte(' ')
+		}
+		sb.WriteString(escapeMake(target))
+	}
 	sb.WriteString(":")
 	for _, d := range deps {
 		sb.WriteString(" \\\n  ")
@@ -1086,7 +1133,7 @@ func (c *CommandLineInterface) printUsage() {
 	fmt.Fprintf(w, "  -I <path>, --tars_path=<path>        指定 include 搜索路径 (支持多次使用、; 分隔或 virtual=disk)\n")
 	fmt.Fprintf(w, "  --plugin=[name=]<path>               指定外部插件路径 (否则自动搜索 PATH 中 tarsc-gen-<name>)\n")
 	fmt.Fprintf(w, "  --descriptor_set_out=<file>          导出 JSON 格式 FileDescriptorSet\n")
-	fmt.Fprintf(w, "  --descriptor_set_in=<file>           从 FileDescriptorSet 输入生成代码\n")
+	fmt.Fprintf(w, "  --descriptor_set_in=<file>           从 FileDescriptorSet 输入生成代码（可重复，按逻辑路径选择输入）\n")
 	fmt.Fprintf(w, "  --include_imports                    在 descriptor_set_out 中包含传递 #include 文件\n")
 	fmt.Fprintf(w, "  --include_source_info                在 descriptor_set_out 中保留源码位置与注释\n")
 	fmt.Fprintln(w, "  --manifest_out=<file>                输出本次生成文件的 JSON 清单")
@@ -1210,26 +1257,42 @@ func (c *CommandLineInterface) printGenerated(format string, args ...interface{}
 	fmt.Fprintf(c.stdout, "%s%s\n", c.colorGreen, c.colorReset+msg)
 }
 
+// Resolve existing directory aliases even when the output does not exist yet.
+func destinationKey(p string) string {
+	dir, tail := filepath.Dir(p), filepath.Base(p)
+	for {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			return strings.ToLower(filepath.Join(resolved, tail))
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return strings.ToLower(p)
+		}
+		tail = filepath.Join(filepath.Base(dir), tail)
+		dir = parent
+	}
+}
+
 // Prevent auxiliary outputs from overwriting source files or generated code.
 func validateDestinations(opts *parsedCLIOptions, files []*FileDescriptor, outputs []string) error {
-	used := make(map[string]bool)
-	for _, fd := range files {
-		for _, dep := range append([]*FileDescriptor{fd}, fd.TransitiveDeps...) {
-			if dep.DiskPath != "" {
-				p, err := filepath.Abs(dep.DiskPath)
-				if err != nil {
-					return err
-				}
-				used[p] = true
-			}
-		}
-	}
-	for _, name := range opts.descriptorSetIn {
+	used := make(map[string]string)
+	inputs := buildInputs(opts, files)
+	for _, name := range inputs {
 		p, err := filepath.Abs(name)
 		if err != nil {
 			return err
 		}
-		used[p] = true
+		used[destinationKey(p)] = name
+	}
+	// Directory aliases and case-insensitive filesystems can make distinct
+	// absolute paths refer to the same input file.
+	var sources []os.FileInfo
+	for _, input := range inputs {
+		info, err := os.Stat(input)
+		if err != nil {
+			return err
+		}
+		sources = append(sources, info)
 	}
 	for _, name := range append(outputs, opts.descriptorSetOut, opts.dependencyOut, opts.manifestOut) {
 		if name == "" {
@@ -1239,10 +1302,35 @@ func validateDestinations(opts *parsedCLIOptions, files []*FileDescriptor, outpu
 		if err != nil {
 			return err
 		}
-		if used[p] {
-			return fmt.Errorf("output path conflict: %s", name)
+		key := destinationKey(p)
+		if prior, ok := used[key]; ok {
+			return fmt.Errorf("output path conflict: %s and %s", name, prior)
 		}
-		used[p] = true
+		if len(sources) > 0 {
+			info, err := os.Stat(p)
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			if err == nil {
+				if info.IsDir() {
+					return fmt.Errorf("output path conflict: %s is a directory", name)
+				}
+				for _, input := range sources {
+					if os.SameFile(input, info) {
+						return fmt.Errorf("output path conflict: %s aliases an input", name)
+					}
+				}
+			}
+		}
+		used[key] = name
+	}
+	// All planned files are now known, regardless of directive order.
+	for key, name := range used {
+		for parent := filepath.Dir(key); parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
+			if prior, ok := used[parent]; ok {
+				return fmt.Errorf("output path conflict: file %s is also a parent of %s", prior, name)
+			}
+		}
 	}
 	return nil
 }

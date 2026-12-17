@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/TarsCloud/protoc/pkg/ast"
@@ -27,14 +26,45 @@ import (
 
 // Generator generates Python code
 type Generator struct {
-	baseDir string
-	flat    bool
-	prefix  string
+	baseDir  string
+	flat     bool
+	prefix   string
+	imported map[string]string
 }
 
 // NewGenerator creates a new Python generator
 func NewGenerator(baseDir string) *Generator {
 	return &Generator{baseDir: baseDir}
+}
+
+// Hard keywords cannot appear in a dotted import, even after a dot.
+var keyword = regexp.MustCompile(`^(False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield)$`)
+
+func validateImports(req *compiler.GenerateRequest) error {
+	if keyword.MatchString(req.BaseName) {
+		return fmt.Errorf("Python keyword %q cannot be an IDL basename", req.BaseName)
+	}
+	if req.File != nil {
+		for _, file := range append([]*compiler.FileDescriptor{req.File}, req.File.TransitiveDeps...) {
+			base := strings.TrimSuffix(filepath.Base(file.Name), filepath.Ext(file.Name))
+			if keyword.MatchString(base) {
+				return fmt.Errorf("Python keyword %q cannot be an IDL basename", base)
+			}
+			if req.Option("layout", "") != "flat" {
+				for _, ns := range file.Document.Namespaces {
+					if keyword.MatchString(ns.Name) {
+						return fmt.Errorf("Python keyword %q cannot be a package name", ns.Name)
+					}
+				}
+			}
+		}
+	}
+	for _, part := range strings.Split(req.Option("import_prefix", ""), ".") {
+		if keyword.MatchString(part) {
+			return fmt.Errorf("Python keyword %q in import prefix", part)
+		}
+	}
+	return nil
 }
 
 // NewCodeGenerator returns a compiler.CodeGenerator for Python.
@@ -45,6 +75,20 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangDescription: "Python 代码",
 		LangFileExt:     ".py",
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			if err := req.ValidateFileIdentifiers("Python"); err != nil {
+				return err
+			}
+			if req.Option("layout", "") == "flat" {
+				if err := req.ValidateFlatNames(); err != nil {
+					return err
+				}
+			}
+			if err := req.CheckFieldNames("Python", nil, "writeTo", "readFrom", "toBuffer", "fromBuffer", "writeToJson", "readFromJson", "toJsonString", "fromJsonString", "writeToJsonString", "readFromJsonString", "_fields", "__tars_class__", "__init__", "__dict__"); err != nil {
+				return err
+			}
+			if err := validateImports(req); err != nil {
+				return err
+			}
 			g := NewGenerator("")
 			g.flat = req.Option("layout", "") == "flat"
 			if prefix := req.Option("import_prefix", ""); prefix != "" {
@@ -70,7 +114,59 @@ func (g *Generator) generateEnum(e *ast.Enum) string {
 }
 
 func (g *Generator) generateConst(c *ast.Const) string {
-	return fmt.Sprintf("%s = %s\n", c.Name, g.formatDefault(c.Type, c.Value))
+	return fmt.Sprintf("%s = %s\n", c.Name, g.getDefault(&ast.Field{Type: c.Type, HasDefault: true, DefaultValue: c.Value}, ""))
+}
+
+func (g *Generator) typeName(t *ast.CustomType) string {
+	return g.imported[t.ResolvedSID] + t.TypeName_
+}
+
+// Bind coders and default factories to the defining module, even when
+// another dependency or the current module exports the same short name.
+func (g *Generator) imports(b *strings.Builder, req *compiler.GenerateRequest, dir string) {
+	g.imported = make(map[string]string)
+	aliases := make(map[string]string)
+	add := func(ns *ast.Namespace, base string) {
+		path := ns.Name + "." + base
+		if g.flat {
+			path = "." + base
+		}
+		alias, ok := aliases[path]
+		if !ok {
+			alias = fmt.Sprintf("_tars_dep%d", len(aliases))
+			aliases[path] = alias
+			if g.flat {
+				fmt.Fprintf(b, "from . import %s as %s\n", base, alias)
+			} else {
+				fmt.Fprintf(b, "import %s as %s\n", path, alias)
+			}
+		}
+		for _, s := range ns.Structs {
+			g.imported[ns.Name+"::"+s.Name] = alias + "."
+		}
+		for _, e := range ns.Enums {
+			g.imported[ns.Name+"::"+e.Name] = alias + "."
+		}
+	}
+	if req.File != nil {
+		for _, dep := range req.File.TransitiveDeps {
+			base := strings.TrimSuffix(filepath.Base(dep.Name), filepath.Ext(dep.Name))
+			for _, ns := range dep.Document.Namespaces {
+				add(ns, base)
+			}
+		}
+	} else {
+		for _, inc := range req.Document.Includes {
+			fmt.Fprintf(b, "from .%s import *\n", strings.TrimSuffix(filepath.Base(inc), filepath.Ext(inc)))
+		}
+	}
+	if !g.flat {
+		for _, ns := range req.Document.Namespaces {
+			if ns.Name != dir {
+				add(ns, req.BaseName)
+			}
+		}
+	}
 }
 
 func (g *Generator) makeDataType(t ast.Type) string {
@@ -114,7 +210,7 @@ func (g *Generator) makeDataType(t ast.Type) string {
 		if v.ResolvedKind == ast.ResolvedEnum {
 			return "tarscore.int32"
 		}
-		return v.TypeName_
+		return g.typeName(v)
 	}
 	return "tarscore.int32"
 }
@@ -125,7 +221,7 @@ func (g *Generator) getDefault(f *ast.Field, structName string) string {
 			value := f.DefaultValue
 			if !strings.ContainsAny(value[:1], "0123456789-") {
 				parts := strings.Split(value, "::")
-				return v.TypeName_ + "." + parts[len(parts)-1]
+				return g.typeName(v) + "." + parts[len(parts)-1]
 			}
 		}
 		return g.formatDefault(f.Type, f.DefaultValue)
@@ -154,7 +250,7 @@ func (g *Generator) getDefault(f *ast.Field, structName string) string {
 		if v.ResolvedKind == ast.ResolvedEnum {
 			return "0"
 		}
-		return v.TypeName_ + "()"
+		return g.typeName(v) + "()"
 	}
 	return "None"
 }
@@ -193,10 +289,34 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 
 func (g *Generator) render(ctx *compiler.GeneratorContext, req *compiler.GenerateRequest) error {
 	groups := map[string][]*ast.Namespace{}
-	for _, ns := range req.Document.Namespaces {
+	doc, err := req.ResolvedDocument(true)
+	if err != nil {
+		return err
+	}
+	owners := make(map[string]string)
+	for _, ns := range doc.Namespaces {
 		dir := ns.Name
 		if g.flat {
 			dir = ""
+			var names []string
+			for _, e := range ns.Enums {
+				names = append(names, e.Name)
+			}
+			for _, s := range ns.Structs {
+				names = append(names, s.Name)
+			}
+			for _, c := range ns.Consts {
+				names = append(names, c.Name)
+			}
+			for _, i := range ns.Interfaces {
+				names = append(names, i.Name, i.Name+"Proxy", i.Name+"PrxCallback")
+			}
+			for _, name := range names {
+				if owner, ok := owners[name]; ok {
+					return fmt.Errorf("Python flat layout: %s and %s both export %s in %s.py; use the native layout", owner, ns.Name, name, req.BaseName)
+				}
+				owners[name] = ns.Name
+			}
 		}
 		groups[dir] = append(groups[dir], ns)
 	}
@@ -211,22 +331,6 @@ func (g *Generator) render(ctx *compiler.GeneratorContext, req *compiler.Generat
 		if rpc {
 			fmt.Fprintf(&b, "from %stars.kernel import Helper, Servant, ServantProxy, ServantProxyCallback\n", g.prefix)
 		}
-		if req.File != nil {
-			for _, dep := range req.File.Dependencies {
-				base := strings.TrimSuffix(filepath.Base(dep.Name), filepath.Ext(dep.Name))
-				if g.flat {
-					fmt.Fprintf(&b, "from .%s import *\n", base)
-					continue
-				}
-				for _, ns := range dep.Document.Namespaces {
-					fmt.Fprintf(&b, "from %s.%s import *\n", ns.Name, base)
-				}
-			}
-		} else {
-			for _, inc := range req.Document.Includes {
-				fmt.Fprintf(&b, "from .%s import *\n", strings.TrimSuffix(filepath.Base(inc), filepath.Ext(inc)))
-			}
-		}
 		b.WriteString("\n" + structCode)
 		if rpc {
 			b.WriteString(rpcCode)
@@ -235,18 +339,18 @@ func (g *Generator) render(ctx *compiler.GeneratorContext, req *compiler.Generat
 			for _, e := range n.Enums {
 				b.WriteString(g.generateEnum(e) + "\n")
 			}
-			for _, c := range n.Consts {
-				b.WriteString(g.generateConst(c))
-			}
 			for _, s := range n.Structs {
 				fmt.Fprintf(&b, "\nclass %s(_Struct):\n    __tars_class__ = %q\n", s.Name, n.Name+"."+s.Name)
 			}
 		}
+		g.imports(&b, req, dir)
 		// Bind fields after all classes exist, including forward references.
 		for _, n := range namespaces {
+			for _, c := range n.Consts {
+				b.WriteString(g.generateConst(c))
+			}
 			for _, s := range n.Structs {
-				fields := append([]*ast.Field(nil), s.Fields...)
-				sort.SliceStable(fields, func(i, j int) bool { return fields[i].Tag < fields[j].Tag })
+				fields := s.WireFields()
 				var rows strings.Builder
 				for _, f := range fields {
 					typ := g.makeDataType(f.Type)
@@ -271,7 +375,7 @@ func (g *Generator) render(ctx *compiler.GeneratorContext, req *compiler.Generat
 				g.emitInterface(&b, i)
 			}
 		}
-		if err := ctx.WriteFile(filepath.Join(dir, req.BaseName+".py"), []byte(b.String())); err != nil {
+		if err := req.WriteSource(ctx, filepath.Join(dir, req.BaseName+".py"), []byte(b.String())); err != nil {
 			return err
 		}
 		initFile := filepath.Join(dir, "__init__.py")

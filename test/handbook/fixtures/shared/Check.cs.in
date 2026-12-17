@@ -1,0 +1,52 @@
+using System;
+using System.Threading.Tasks;
+using Business;
+
+sealed class Service : OrderServant {
+    public override State change(State next, out State previous) {
+        previous = State.PENDING;
+        return next;
+    }
+    public override Common.State update(Common.State next, out Common.State previous) {
+        previous = Common.State.OPEN;
+        return next;
+    }
+    public override Common.Info echo(Common.Info item) => item;
+    public override Job submit(Job job) => job;
+}
+
+sealed class QueryService : QueryApp.QueryServant {
+    public override int find(long id, out Shared.User user) {
+        user = new Shared.User { Id = id, Meta = new Base.Meta { TraceId = "trace" } };
+        return 0;
+    }
+}
+
+class Check {
+    static void Main() {
+        var query = new QueryApp.QueryPrx();
+        query.SetInvokeFunc(new QueryService().Dispatch);
+        if (query.find(7L, out var user) != 0 || user.Id != 7 || user.Meta.TraceId != "trace")
+            throw new Exception("multi-file Query");
+        var proxy = new OrderPrx();
+        var service = new Service();
+        proxy.SetInvokeFunc(service.Dispatch);
+        proxy.SetInvokeAsyncFunc((method, data) => Task.FromResult(service.Dispatch(method, data)));
+        @LOCAL_ENUM@
+        if (proxy.update(Common.State.CLOSED, out var old) != Common.State.CLOSED || old != Common.State.OPEN ||
+            proxy.updateAsync(Common.State.CLOSED).GetAwaiter().GetResult() != Common.State.CLOSED)
+            throw new Exception("external enum RPC");
+        var job = new Job {
+            Info = new Common.Info { Id = 7, State = Common.State.OPEN },
+            Items = { new Common.Info { Id = 8 } },
+            Flags = { {"a", Common.State.OPEN} },
+            Tail = 9
+        };
+        var copy = proxy.submit(job);
+        if (copy.Info.Id != 7 || copy.Info.State != Common.State.OPEN || copy.State != Common.State.CLOSED ||
+            copy.Items[0].Id != 8 || copy.Items[0].State != Common.State.CLOSED ||
+            copy.Flags["a"] != Common.State.OPEN || copy.Tail != 9 ||
+            proxy.echoAsync(job.Info).GetAwaiter().GetResult().Id != 7)
+            throw new Exception("cross-module struct or container");
+    }
+}

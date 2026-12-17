@@ -2,6 +2,9 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "${1:-}" in
+  test-handbook)
+    shift
+    exec bash "$SCRIPT_DIR/test/handbook/verify.sh" "$@" ;;
   test|test-codec|test-interop|test-all)
     target="$1"
     shift
@@ -12,6 +15,9 @@ case "${1:-}" in
       test-interop) exec bash test/interop/run_4x4.sh "$@" ;;
       test-all)
         go test ./...
+        if [[ -n ${TARS_DOCS_DIR:-} || -f "${TARS_ROOT:-$SCRIPT_DIR/..}/docs/dev/tarsc/demo/run.sh" ]]; then
+          bash test/handbook/verify.sh docs boundaries
+        fi
         go run ./test/conformance/runner --matrix
         exec bash test/interop/run_4x4.sh ;;
     esac

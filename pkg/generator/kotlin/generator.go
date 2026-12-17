@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/jvm"
 	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
@@ -57,8 +58,9 @@ func DefaultOptions() Options {
 
 // Generator generates Kotlin source files compatible with TarsJava 2.0.0.
 type Generator struct {
-	baseDir string
-	opts    Options
+	constants jvm.Constants
+	baseDir   string
+	opts      Options
 
 	// Per-document symbol tables rebuilt at the start of every GenerateFiles call.
 	enumsByFull     map[string]bool            // "Ns::EnumName" -> true
@@ -200,10 +202,13 @@ func (g *Generator) GenerateFiles(doc *ast.Document, baseName string) (map[strin
 		return nil, fmt.Errorf("kotlin generator: nil AST document")
 	}
 
+	if err := jvm.Validate(doc, "kotlin", g.opts.Mode != ModeServant, g.opts.Mode != ModeServant && g.opts.Coroutines); err != nil {
+		return nil, err
+	}
 	g.resetIndex(doc)
 
 	out := make(map[string][]byte)
-	for _, ns := range doc.Namespaces {
+	for _, ns := range doc.MergedNamespaces() {
 		if err := g.generateNamespaceFiles(ns, out); err != nil {
 			return nil, err
 		}
@@ -291,52 +296,51 @@ func (g *Generator) registerNamespace(ns *ast.Namespace, isPrimary bool) {
 func (g *Generator) generateNamespaceFiles(ns *ast.Namespace, out map[string][]byte) error {
 	pkgDir := strings.ReplaceAll(g.getPackageName(ns), ".", "/")
 
-	// 1. Constants object
+	write := func(name string, content []byte, constantModule string) error {
+		rel := pkgDir + "/" + name
+		if _, ok := out[rel]; ok {
+			return fmt.Errorf("conflicting outputs for %q: duplicate Kotlin type or generated helper", rel)
+		}
+		marker, err := g.constants.Marker(constantModule, rel)
+		if err != nil {
+			return err
+		}
+		out[rel] = append([]byte(marker), content...)
+		return nil
+	}
 	if len(ns.Consts) > 0 {
 		name, content := g.renderConstFile(ns)
-		out[pkgDir+"/"+name] = content
-	}
-
-	// 2. Enums
-	for _, e := range ns.Enums {
-		name, content := g.renderEnumFile(ns, e)
-		out[pkgDir+"/"+name] = content
-	}
-
-	// 3. Structs
-	for _, s := range ns.Structs {
-		name, content := g.renderStructFile(ns, s)
-		out[pkgDir+"/"+name] = content
-	}
-
-	// 4. Interfaces (according to mode)
-	for _, iface := range ns.Interfaces {
-		switch g.opts.Mode {
-		case ModeServant:
-			name, content := g.renderServantFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderServantDispatcherFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-		case ModeClient:
-			name, content := g.renderPrxFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderPrxProxyFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderPrxCallbackFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-		default: // ModeAll
-			name, content := g.renderPrxFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderPrxProxyFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderPrxCallbackFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderServantFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderServantDispatcherFile(ns, iface)
-			out[pkgDir+"/"+name] = content
+		if err := write(name, content, ns.Name); err != nil {
+			return err
 		}
 	}
-
+	for _, e := range ns.Enums {
+		name, content := g.renderEnumFile(ns, e)
+		if err := write(name, content, ""); err != nil {
+			return err
+		}
+	}
+	for _, s := range ns.Structs {
+		name, content := g.renderStructFile(ns, s)
+		if err := write(name, content, ""); err != nil {
+			return err
+		}
+	}
+	type renderFunc func(*ast.Namespace, *ast.Interface) (string, []byte)
+	var helpers []renderFunc
+	if g.opts.Mode != ModeServant {
+		helpers = append(helpers, g.renderPrxFile, g.renderPrxProxyFile, g.renderPrxCallbackFile)
+	}
+	if g.opts.Mode != ModeClient {
+		helpers = append(helpers, g.renderServantFile, g.renderServantDispatcherFile)
+	}
+	for _, iface := range ns.Interfaces {
+		for _, render := range helpers {
+			name, content := render(ns, iface)
+			if err := write(name, content, ""); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }

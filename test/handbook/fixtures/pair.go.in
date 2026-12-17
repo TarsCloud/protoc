@@ -1,0 +1,34 @@
+package main
+
+import (
+	"os"
+	"reflect"
+
+	"example.com/hello/gen/common"
+	"example.com/hello/gen/orders"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+)
+
+func main() {
+	data, err := os.ReadFile("python.bin")
+	if err != nil {
+		panic(err)
+	}
+	var got orders.Pair
+	if err := got.ReadFrom(codec.NewReader(data)); err != nil {
+		panic(err)
+	}
+	want := orders.Pair{Local: orders.User{Name: "Lin"}, External: common.User{Id: 7},
+		Current: 20, Other: 21, Reviewers: []common.User{{Id: 8}}}
+	if !reflect.DeepEqual(got, want) {
+		panic("Python -> Go: unexpected Pair")
+	}
+	got.External.Id, got.Other = 42, 11
+	buf := codec.NewBuffer()
+	if err := got.WriteTo(buf); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile("go.bin", buf.ToBytes(), 0600); err != nil {
+		panic(err)
+	}
+}

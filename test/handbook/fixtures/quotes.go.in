@@ -1,0 +1,33 @@
+package main
+
+import (
+	"os"
+
+	"example.com/hello/gen/quotes"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+)
+
+func main() {
+	for i, title := range []string{`"hello"`, ""} {
+		suffix := []string{"default", "empty"}[i]
+		packet, err := os.ReadFile("php-" + suffix)
+		if err != nil {
+			panic(err)
+		}
+		var m quotes.Message
+		if err := m.ReadBlock(codec.NewReader(packet), 1, true); err != nil {
+			panic(err)
+		}
+		if m.Name != `"Tars"` || m.Title != title || m.Left != `"left` || m.Right != `right"` || m.Single != `"` || m.Slash != `\"` {
+			panic(m)
+		}
+		m.Name = `"Go"`
+		buf := codec.NewBuffer()
+		if err := m.WriteBlock(buf, 1); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile("go-"+suffix, buf.ToBytes(), 0600); err != nil {
+			panic(err)
+		}
+	}
+}

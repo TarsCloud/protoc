@@ -38,7 +38,8 @@ type GeneratorContext struct {
 	allowPathEscape bool
 	files           map[string][]byte
 	order           []string
-	seen            map[string]bool
+	folded          map[string]string
+	directories     map[string]string
 }
 
 // NewGeneratorContext creates a new in-memory GeneratorContext.
@@ -48,7 +49,8 @@ func NewGeneratorContext(allowPathEscape bool) *GeneratorContext {
 	return &GeneratorContext{
 		allowPathEscape: allowPathEscape,
 		files:           make(map[string][]byte),
-		seen:            make(map[string]bool),
+		folded:          make(map[string]string),
+		directories:     make(map[string]string),
 	}
 }
 
@@ -97,14 +99,30 @@ func (c *GeneratorContext) WriteFile(relPath string, data []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// Archives must also be safe to extract on case-insensitive hosts.
+	key := strings.ToLower(cleanPath)
+	if prior, ok := c.folded[key]; ok && prior != cleanPath {
+		return fmt.Errorf("conflicting outputs: %q and %q differ only in case", prior, cleanPath)
+	}
+	if child, ok := c.directories[key]; ok {
+		return fmt.Errorf("output path conflict: file %q is a parent of %q", cleanPath, child)
+	}
+	for dir := path.Dir(key); dir != path.Dir(dir); dir = path.Dir(dir) {
+		if file, ok := c.folded[dir]; ok {
+			return fmt.Errorf("output path conflict: file %q is a parent of %q", file, cleanPath)
+		}
+	}
 	if prior, ok := c.files[cleanPath]; ok && !bytes.Equal(prior, data) {
 		return fmt.Errorf("conflicting outputs for %q", cleanPath)
 	}
 	cp := make([]byte, len(data))
 	copy(cp, data)
 	c.files[cleanPath] = cp
-	if !c.seen[cleanPath] {
-		c.seen[cleanPath] = true
+	if _, ok := c.folded[key]; !ok {
+		c.folded[key] = cleanPath
+		for dir := path.Dir(key); dir != path.Dir(dir); dir = path.Dir(dir) {
+			c.directories[dir] = cleanPath
+		}
 		c.order = append(c.order, cleanPath)
 	}
 	return nil

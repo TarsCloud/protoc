@@ -718,7 +718,7 @@ module Svc {
 		t.Fatalf("read depFile: %v", err)
 	}
 	depStr := string(depBytes)
-	if !strings.Contains(depStr, "service.java:") || !strings.Contains(depStr, "service.tars") || !strings.Contains(depStr, "common.tars") {
+	if !strings.Contains(depStr, "service.java "+dsFile+":") || !strings.Contains(depStr, "service.tars") || !strings.Contains(depStr, "common.tars") {
 		t.Errorf("unexpected dependency_out contents:\n%s", depStr)
 	}
 
@@ -766,6 +766,102 @@ module Svc {
 		}
 		if outBuf.Len() == 0 && errBuf.Len() == 0 {
 			t.Errorf("%s produced no output", flag)
+		}
+	}
+}
+
+func TestWireTagLimit(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "Limit.tars")
+	for _, tag := range []int{255, 256} {
+		input := fmt.Sprintf("module M { struct T { %d require int n; }; };", tag)
+		if err := os.WriteFile(file, []byte(input), 0644); err != nil {
+			t.Fatal(err)
+		}
+		cli := NewCommandLineInterface("test", "")
+		var out, diagnostic bytes.Buffer
+		cli.SetStdout(&out)
+		cli.SetStderr(&diagnostic)
+		status := cli.Run([]string{"--print_free_tags", file})
+		if tag == 255 {
+			if status != 0 || !strings.HasSuffix(strings.TrimSpace(out.String()), "free: 0-254") {
+				t.Fatalf("unexpected free tags: %s %s", out.String(), diagnostic.String())
+			}
+		} else if status == 0 || !strings.Contains(diagnostic.String(), "tag 256 outside Tars range 0-255") {
+			t.Fatalf("expected tag range error, got %s %s", out.String(), diagnostic.String())
+		}
+	}
+	full := &ast.Struct{}
+	for tag := 0; tag <= 255; tag++ {
+		full.Fields = append(full.Fields, &ast.Field{Tag: tag})
+	}
+	if free := ComputeFreeTags(full); len(free) != 0 {
+		t.Fatalf("full struct has free tags: %v", free)
+	}
+}
+
+func TestOperationWireTagLimit(t *testing.T) {
+	for _, direction := range []string{"in", "out", "mixed"} {
+		for _, count := range []int{255, 256} {
+			t.Run(fmt.Sprintf("%s-%d", direction, count), func(t *testing.T) {
+				args := make([]string, count)
+				for i := range args {
+					prefix := ""
+					if direction == "out" || (direction == "mixed" && i%2 == 1) {
+						prefix = "out "
+					}
+					args[i] = fmt.Sprintf("%sint p%d", prefix, i)
+				}
+				tmp := t.TempDir()
+				src := filepath.Join(tmp, "Limit.tars")
+				data := "module M {interface Service {int f(" + strings.Join(args, ",") + ");};};"
+				if err := os.WriteFile(src, []byte(data), 0644); err != nil {
+					t.Fatal(err)
+				}
+				cli := NewCommandLineInterface("test", "")
+				var diagnostic bytes.Buffer
+				cli.SetStderr(&diagnostic)
+				cli.SetStdout(io.Discard)
+				dst := filepath.Join(tmp, "api.json")
+				status := cli.Run([]string{"--descriptor_set_out=" + dst, src})
+				_, err := os.Stat(dst)
+				if count == 255 {
+					if status != 0 || err != nil {
+						t.Fatalf("valid parameters rejected: %s %v", diagnostic.String(), err)
+					}
+				} else if status == 0 || !os.IsNotExist(err) || !strings.Contains(diagnostic.String(), "256 parameters, maximum is 255") {
+					t.Fatalf("expected range error without output, got %s %v", diagnostic.String(), err)
+				}
+			})
+		}
+	}
+}
+
+func TestResolvedDocumentLiteralIsolation(t *testing.T) {
+	tree := parser.NewMemorySourceTree(map[string]string{
+		"base.tars": `module Base {const string TEXT = "你好\n\"Tars\"\\folder\t"; const string COPY=TEXT;};`,
+		"use.tars": `#include "base.tars"
+ module App {const string LABEL = Base::COPY; struct Row {0 optional string text = LABEL;};};`,
+	})
+	pool, files, err := NewImporter(tree, parser.NewListErrorCollector()).Import("use.tars")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := GenerateRequest{Pool: pool, File: files[0], Document: files[0].Document}
+	for _, quote := range []bool{true, false, true} {
+		doc, err := req.ResolvedDocument(quote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "\"你好\n\"Tars\"\\folder\t\""
+		if quote {
+			want = `"你好\n\"Tars\"\\folder\t"`
+		}
+		ns := doc.Namespaces[0]
+		if ns.Consts[0].Value != want || ns.Structs[0].Fields[0].DefaultValue != want {
+			t.Fatalf("quote=%v got %q and %q", quote, ns.Consts[0].Value, ns.Structs[0].Fields[0].DefaultValue)
+		}
+		if req.Document.Namespaces[0].Structs[0].Fields[0].DefaultValue != "LABEL" {
+			t.Fatal("shared syntax tree changed")
 		}
 	}
 }

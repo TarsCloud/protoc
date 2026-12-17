@@ -118,6 +118,7 @@ func (b binding) describe(t ast.Type) phpType {
 }
 func (b binding) structure(s *ast.Struct) []byte {
 	var code, fields, init strings.Builder
+	schema := make(map[int]string)
 	if !b.standalone {
 		fmt.Fprintf(&code, "<?php\nnamespace %s\\classes;\nclass %s extends \\TARS_Struct {\n", b.ns, s.Name)
 	} else {
@@ -129,7 +130,10 @@ func (b binding) structure(s *ast.Struct) []byte {
 		if x.HasDefault {
 			val := x.DefaultValue
 			if t.kind == "string" {
-				val = "'" + strings.NewReplacer("\\", "\\\\", "'", "\\'").Replace(strings.Trim(val, "\"")) + "'"
+				if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+					val = val[1 : len(val)-1]
+				}
+				val = "'" + strings.NewReplacer("\\", "\\\\", "'", "\\'").Replace(val) + "'"
 			}
 			if v, ok := x.Type.(*ast.CustomType); ok && v.ResolvedKind == ast.ResolvedEnum && val != "" && !strings.ContainsAny(val[:1], "-0123456789") {
 				tokens := strings.Split(val, "::")
@@ -163,10 +167,13 @@ func (b binding) structure(s *ast.Struct) []byte {
 			metadata = ",'default'=>" + value
 		}
 		fmt.Fprintf(&code, "    const %s = %d;\n    public $%s%s;\n", strings.ToUpper(x.Name), x.Tag, x.Name, def)
-		fmt.Fprintf(&fields, "        %d => array('name'=>'%s','required'=>%t,'type'=>\\TARS::%s%s),\n", x.Tag, x.Name, x.IsRequired, strings.ToUpper(t.method), metadata)
+		schema[x.Tag] = fmt.Sprintf("        %d => array('name'=>'%s','required'=>%t,'type'=>\\TARS::%s%s),\n", x.Tag, x.Name, x.IsRequired, strings.ToUpper(t.method), metadata)
 		if t.complex() {
 			fmt.Fprintf(&init, "        $this->%s = %s;\n", x.Name, t.expr)
 		}
+	}
+	for _, x := range s.WireFields() {
+		fields.WriteString(schema[x.Tag])
 	}
 	fmt.Fprintf(&code, "    protected static $_fields = array(\n%s    );\n    public function __construct() {\n        parent::__construct('%s_%s', self::$_fields);\n%s    }\n}\n", fields.String(), strings.ReplaceAll(b.servant, ".", "_"), s.Name, init.String())
 	return []byte(code.String())

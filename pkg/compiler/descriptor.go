@@ -33,20 +33,6 @@ type SourceLocation struct {
 	TrailingComments string         `json:"trailing_comments,omitempty"`
 }
 
-func makeSourceLocation(span ast.SourceSpan, leading, trailing string, include bool) *SourceLocation {
-	if !include {
-		return nil
-	}
-	if !span.IsValid() && leading == "" && trailing == "" {
-		return nil
-	}
-	return &SourceLocation{
-		Span:             span,
-		LeadingComments:  leading,
-		TrailingComments: trailing,
-	}
-}
-
 // TypeRefData is the JSON-serializable representation of any ast.Type.
 type TypeRefData struct {
 	Kind            string       `json:"kind"` // "builtin", "vector", "map", "custom"
@@ -168,6 +154,7 @@ type FileDescriptorSet struct {
 type FileDescriptor struct {
 	Name           string
 	DiskPath       string
+	descriptorPath string // CLI descriptor publisher, never serialized
 	Document       *ast.Document
 	Dependencies   []*FileDescriptor
 	TransitiveDeps []*FileDescriptor
@@ -381,7 +368,7 @@ func (im *Importer) Import(fileNames ...string) (*DescriptorPool, []*FileDescrip
 			return nil, fmt.Errorf("empty file path")
 		}
 
-		content, resolvedPath, virtualName, err := im.openWithFallback(cleanReq, parentDir)
+		content, resolvedPath, virtualName, err := im.OpenSource(cleanReq, parentDir)
 		if err != nil {
 			if parentFile != "" {
 				im.addError(parentFile, includeLine, includeCol, fmt.Sprintf("cannot resolve #include %q: %v", cleanReq, err))
@@ -453,6 +440,14 @@ func (im *Importer) Import(fileNames ...string) (*DescriptorPool, []*FileDescrip
 			if depErr != nil || depFD == nil {
 				continue
 			}
+			if _, disk := im.tree.(*parser.DiskSourceTree); disk && !filepath.IsAbs(incPath) {
+				sibling := filepath.Join(curDir, incPath)
+				if sibling != depFD.DiskPath {
+					if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
+						im.wrapCollector().AddWarning(virtualName, line, col, fmt.Sprintf("include %q resolves to %s, shadowing %s", incPath, depFD.DiskPath, sibling))
+					}
+				}
+			}
 			if i < len(doc.IncludeDecls) {
 				doc.IncludeDecls[i].ResolvedPath = depFD.DiskPath
 			}
@@ -504,6 +499,11 @@ func (im *Importer) Import(fileNames ...string) (*DescriptorPool, []*FileDescrip
 		}
 	}
 
+	if _, disk := im.tree.(*parser.DiskSourceTree); disk {
+		if err := pool.uniqueNames(); err != nil {
+			return pool, primaries, err
+		}
+	}
 	// Run semantic linking & validation even if some files had warnings,
 	// skipping sema only if parsing failed to produce any valid file.
 	if len(pool.Files) > 0 && !im.ownColl.HasErrors() {
@@ -532,6 +532,12 @@ func LoadFromDescriptorSet(set *FileDescriptorSet, collector parser.ErrorCollect
 	byName := make(map[string]*FileDescriptor, len(set.Files))
 	var fds []*FileDescriptor
 	for _, fdata := range set.Files {
+		if fdata == nil || fdata.Name == "" {
+			return pool, nil, fmt.Errorf("invalid descriptor name")
+		}
+		if byName[fdata.Name] != nil {
+			return pool, nil, fmt.Errorf("duplicate descriptor name %q", fdata.Name)
+		}
 		doc := DescriptorDataToDocument(fdata)
 		fd := &FileDescriptor{
 			Name:      fdata.Name,
@@ -560,19 +566,12 @@ func LoadFromDescriptorSet(set *FileDescriptorSet, collector parser.ErrorCollect
 		seenTrans := make(map[*FileDescriptor]bool)
 		seenIncNs := make(map[*ast.Namespace]bool)
 		for _, depName := range fd.Document.Includes {
-			dep, ok := byName[depName]
-			if !ok {
-				// Also try basename match for relative includes
-				for k, cand := range byName {
-					if path.Base(k) == path.Base(depName) {
-						dep = cand
-						ok = true
-						break
-					}
-				}
+			dep, err := descriptorByName(byName, depName)
+			if err != nil {
+				return fmt.Errorf("ambiguous dependency %q in %s; specify the full virtual path", depName, fd.Name)
 			}
-			if !ok {
-				continue
+			if dep == nil {
+				return fmt.Errorf("missing dependency %q in %s; supply the dependency or export with --include_imports", depName, fd.Name)
 			}
 			if err := visit(dep, append(stack, fd.Name)); err != nil {
 				return err
@@ -604,7 +603,9 @@ func LoadFromDescriptorSet(set *FileDescriptorSet, collector parser.ErrorCollect
 	}
 
 	for _, fd := range fds {
-		_ = visit(fd, nil)
+		if err := visit(fd, nil); err != nil {
+			return pool, fds, err
+		}
 	}
 	for _, fd := range topoOrder {
 		pool.registerFile(fd, normalizePoolKey(fd.Name))
@@ -665,8 +666,20 @@ func (p *DescriptorPool) registerFile(fd *FileDescriptor, key string) {
 	p.visibleByFile[fd] = vis
 }
 
-func (im *Importer) openWithFallback(reqPath, parentDir string) (content []byte, resolvedPath, virtualName string, err error) {
-	// First try SourceTree directly
+// OpenSource resolves a file using the same search rules for IDL compilation
+// and text-preserving tools such as merge. Pass an empty parentDir for roots.
+func (im *Importer) OpenSource(reqPath, parentDir string) (content []byte, resolvedPath, virtualName string, err error) {
+	// An explicit disk input must not be shadowed by an include mapping.
+	if _, disk := im.tree.(*parser.DiskSourceTree); disk && parentDir == "" {
+		if _, statErr := os.Stat(reqPath); statErr == nil || !os.IsNotExist(statErr) {
+			abs, err := filepath.Abs(reqPath)
+			if err != nil {
+				return nil, "", "", err
+			}
+			data, err := os.ReadFile(abs)
+			return data, abs, im.virtualNameFor(reqPath, abs), err
+		}
+	}
 	if im.tree != nil {
 		if data, res, openErr := im.tree.Open(reqPath); openErr == nil {
 			return data, res, im.virtualNameFor(reqPath, res), nil
@@ -719,6 +732,11 @@ func (im *Importer) virtualNameFor(reqPath, resolvedPath string) string {
 	if dst, ok := im.tree.(*parser.DiskSourceTree); ok && resolvedPath != "" {
 		if vp, _, found := dst.DiskFileToVirtualFile(resolvedPath); found && vp != "" {
 			return vp
+		}
+		// Unmapped sibling imports may arrive as absolute disk paths.
+		// uniqueNames expands duplicate basenames to distinct suffixes.
+		if filepath.IsAbs(reqPath) || strings.HasPrefix(filepath.ToSlash(filepath.Clean(reqPath)), "../") {
+			return filepath.Base(resolvedPath)
 		}
 	}
 	return strings.TrimPrefix(path.Clean(strings.ReplaceAll(reqPath, "\\", "/")), "./")
@@ -785,36 +803,51 @@ func DocumentToDescriptorData(doc *ast.Document, name string, deps []string, inc
 	if name == "" {
 		name = doc.FileName
 	}
+	location := func(span ast.SourceSpan, leading, trailing string) *SourceLocation {
+		if !includeSourceInfo {
+			return nil
+		}
+		if !span.IsValid() && leading == "" && trailing == "" {
+			return nil
+		}
+		// Use the final logical name after disambiguating duplicate basenames.
+		span.File = name
+		return &SourceLocation{
+			Span:             span,
+			LeadingComments:  leading,
+			TrailingComments: trailing,
+		}
+	}
 	fd := &FileDescriptorData{
 		Name:         name,
 		Dependencies: append([]string(nil), deps...),
-		Source:       makeSourceLocation(doc.Span, doc.LeadingComments, "", includeSourceInfo),
+		Source:       location(doc.Span, doc.LeadingComments, ""),
 	}
 	for _, ns := range doc.Namespaces {
 		nsData := &NamespaceDescriptorData{
 			Name:   ns.Name,
-			Source: makeSourceLocation(ns.Span, ns.LeadingComments, ns.TrailingComments, includeSourceInfo),
+			Source: location(ns.Span, ns.LeadingComments, ns.TrailingComments),
 		}
 		for _, c := range ns.Consts {
 			nsData.Consts = append(nsData.Consts, &ConstDescriptorData{
 				Type:   typeToRefData(c.Type),
 				Name:   c.Name,
 				Value:  c.Value,
-				Source: makeSourceLocation(c.Span, c.LeadingComments, c.TrailingComments, includeSourceInfo),
+				Source: location(c.Span, c.LeadingComments, c.TrailingComments),
 			})
 		}
 		for _, e := range ns.Enums {
 			ed := &EnumDescriptorData{
 				Name:   e.Name,
 				SID:    e.SID,
-				Source: makeSourceLocation(e.Span, e.LeadingComments, e.TrailingComments, includeSourceInfo),
+				Source: location(e.Span, e.LeadingComments, e.TrailingComments),
 			}
 			for _, m := range e.Members {
 				ed.Members = append(ed.Members, &EnumMemberDescriptorData{
 					Name:     m.Name,
 					HasValue: m.HasValue,
 					Value:    m.Value,
-					Source:   makeSourceLocation(m.Span, m.LeadingComments, m.TrailingComments, includeSourceInfo),
+					Source:   location(m.Span, m.LeadingComments, m.TrailingComments),
 				})
 			}
 			nsData.Enums = append(nsData.Enums, ed)
@@ -824,7 +857,7 @@ func DocumentToDescriptorData(doc *ast.Document, name string, deps []string, inc
 				Name:   s.Name,
 				SID:    s.SID,
 				Keys:   append([]string(nil), s.Keys...),
-				Source: makeSourceLocation(s.Span, s.LeadingComments, s.TrailingComments, includeSourceInfo),
+				Source: location(s.Span, s.LeadingComments, s.TrailingComments),
 			}
 			for _, f := range s.Fields {
 				sd.Fields = append(sd.Fields, &FieldDescriptorData{
@@ -834,7 +867,7 @@ func DocumentToDescriptorData(doc *ast.Document, name string, deps []string, inc
 					Name:         f.Name,
 					HasDefault:   f.HasDefault,
 					DefaultValue: f.DefaultValue,
-					Source:       makeSourceLocation(f.Span, f.LeadingComments, f.TrailingComments, includeSourceInfo),
+					Source:       location(f.Span, f.LeadingComments, f.TrailingComments),
 				})
 			}
 			nsData.Structs = append(nsData.Structs, sd)
@@ -842,13 +875,13 @@ func DocumentToDescriptorData(doc *ast.Document, name string, deps []string, inc
 		for _, iface := range ns.Interfaces {
 			id := &InterfaceDescriptorData{
 				Name:   iface.Name,
-				Source: makeSourceLocation(iface.Span, iface.LeadingComments, iface.TrailingComments, includeSourceInfo),
+				Source: location(iface.Span, iface.LeadingComments, iface.TrailingComments),
 			}
 			for _, op := range iface.Operations {
 				od := &OperationDescriptorData{
 					Name:       op.Name,
 					ReturnType: typeToRefData(op.ReturnType),
-					Source:     makeSourceLocation(op.Span, op.LeadingComments, op.TrailingComments, includeSourceInfo),
+					Source:     location(op.Span, op.LeadingComments, op.TrailingComments),
 				}
 				for _, p := range op.Params {
 					od.Params = append(od.Params, &ParamDescriptorData{
@@ -856,7 +889,7 @@ func DocumentToDescriptorData(doc *ast.Document, name string, deps []string, inc
 						Name:       p.Name,
 						IsOut:      p.IsOut,
 						IsRouteKey: p.IsRouteKey,
-						Source:     makeSourceLocation(p.Span, p.LeadingComments, p.TrailingComments, includeSourceInfo),
+						Source:     location(p.Span, p.LeadingComments, p.TrailingComments),
 					})
 				}
 				id.Operations = append(id.Operations, od)
@@ -867,7 +900,7 @@ func DocumentToDescriptorData(doc *ast.Document, name string, deps []string, inc
 			nsData.KeyDecls = append(nsData.KeyDecls, &KeyDeclData{
 				StructName: kd.StructName,
 				Fields:     append([]string(nil), kd.Fields...),
-				Source:     makeSourceLocation(kd.Span, kd.LeadingComments, kd.TrailingComments, includeSourceInfo),
+				Source:     location(kd.Span, kd.LeadingComments, kd.TrailingComments),
 			})
 		}
 		fd.Namespaces = append(fd.Namespaces, nsData)
@@ -1150,4 +1183,56 @@ func nameToBuiltinKind(name string) ast.BuiltinKind {
 	default:
 		return ast.KindVoid
 	}
+}
+
+// Implicit roots can assign the same virtual name to distinct inputs. Expand
+// just those names to unique relative suffixes before linking or exporting.
+func (p *DescriptorPool) uniqueNames() error {
+	counts := map[string]int{}
+	for _, fd := range p.Files {
+		counts[fd.Name]++
+	}
+	for depth := 2; len(counts) < len(p.Files); depth++ {
+		next := map[string]int{}
+		for _, fd := range p.Files {
+			if counts[fd.Name] > 1 {
+				parts := strings.Split(filepath.ToSlash(filepath.Clean(fd.DiskPath)), "/")
+				if len(parts) < depth || parts[len(parts)-depth] == "" {
+					return fmt.Errorf("ambiguous descriptor %q; specify distinct -I mappings", fd.Name)
+				}
+				fd.Name = strings.Join(parts[len(parts)-depth:], "/")
+			}
+			next[fd.Name]++
+		}
+		counts = next
+	}
+	p.filesByName = make(map[string]*FileDescriptor, len(p.Files))
+	for _, fd := range p.Files {
+		p.filesByName[fd.Name] = fd
+	}
+	return nil
+}
+
+// Short names are a convenience only for callers that did not specify a directory.
+func descriptorByName(files map[string]*FileDescriptor, name string) (*FileDescriptor, error) {
+	name = strings.ReplaceAll(name, "\\", "/")
+	if fd := files[name]; fd != nil || strings.Contains(name, "/") {
+		return fd, nil
+	}
+	var found *FileDescriptor
+	for key, fd := range files {
+		if path.Base(key) != name {
+			continue
+		}
+		if found != nil {
+			return nil, fmt.Errorf("ambiguous name %q", name)
+		}
+		found = fd
+	}
+	return found, nil
+}
+
+// Compare the wire definitions without mutating the first publisher's source info.
+func protocolDefinition(f *FileDescriptorData) *FileDescriptorData {
+	return DocumentToDescriptorData(DescriptorDataToDocument(f), f.Name, f.Dependencies, false)
 }

@@ -2,7 +2,7 @@
 
 [Homebrew、APT、WinGet 安装和自动发布](docs/release.zh.md)
 
-[English](README.md) · [候选包安装与版本锁定](docs/distribution.zh.md) · [兼容性测试](test/compat/README.zh.md) · [迁移与回退（预览）](docs/migration.zh.md) · [编解码一致性测试](test/conformance/README.md) · [10×9 RPC 互操作测试](test/interop/extended/README.md)
+[English](README.md) · [候选包安装与版本锁定](docs/distribution.zh.md) · [兼容性测试](test/compat/README.zh.md) · [迁移与回退（预览）](docs/migration.zh.md) · [编解码一致性测试](test/conformance/README.md) · [10×9 RPC 互操作测试](test/interop/extended/README.md) · [开发者手册回归测试](test/handbook/README.md)
 
 [C++ 兼容工具的构建和使用](docs/other-tools.zh.md)
 

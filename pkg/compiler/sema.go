@@ -86,6 +86,10 @@ func (p *DescriptorPool) LinkAndValidate(collector parser.ErrorCollector) {
 			// Check duplicate enum member names within the same enum (error) and across enums in same namespace (warning).
 			seenInEnum := make(map[string]ast.SourceSpan)
 			for _, m := range e.Members {
+				if checkDups && (m.Value < math.MinInt32 || m.Value > math.MaxInt32) {
+					collector.AddError(spanFile(m.Span, fd.Name), m.Span.StartLine, m.Span.StartCol,
+						fmt.Sprintf("enum member %s::%s = %d is out of range for int32", e.SID, m.Name, m.Value))
+				}
 				if prevSpan, dup := seenInEnum[m.Name]; dup {
 					if checkDups {
 						collector.AddError(spanFile(m.Span, fd.Name), m.Span.StartLine, m.Span.StartCol,
@@ -256,6 +260,9 @@ func (p *DescriptorPool) resolveAndValidateType(
 	}
 }
 
+// The extended Tars field header stores the tag in one byte.
+const maxFieldTag = 255
+
 func (p *DescriptorPool) validateStruct(fd *FileDescriptor, currentNs string, s *ast.Struct, collector parser.ErrorCollector) {
 	seenTags := make(map[int]*ast.Field)
 	seenNames := make(map[string]*ast.Field)
@@ -264,6 +271,9 @@ func (p *DescriptorPool) validateStruct(fd *FileDescriptor, currentNs string, s 
 		if f.Tag < 0 {
 			collector.AddError(spanFile(f.Span, fd.Name), f.Span.StartLine, f.Span.StartCol,
 				fmt.Sprintf("field %q in struct %q has negative tag %d", f.Name, s.SID, f.Tag))
+		} else if f.Tag > maxFieldTag {
+			collector.AddError(spanFile(f.Span, fd.Name), f.Span.StartLine, f.Span.StartCol,
+				fmt.Sprintf("field %q in struct %q has tag %d outside Tars range 0-%d", f.Name, s.SID, f.Tag, maxFieldTag))
 		}
 		if prev, dup := seenTags[f.Tag]; dup {
 			collector.AddError(spanFile(f.Span, fd.Name), f.Span.StartLine, f.Span.StartCol,
@@ -348,6 +358,13 @@ func (p *DescriptorPool) validateInterface(fd *FileDescriptor, currentNs string,
 
 		p.resolveAndValidateType(fd, currentNs, op.ReturnType, op.Span, true, collector)
 
+		// Tag zero is reserved for the return value. Both in and out
+		// parameters use their original one-based position on the wire.
+		if len(op.Params) > maxFieldTag {
+			collector.AddError(spanFile(op.Span, fd.Name), op.Span.StartLine, op.Span.StartCol,
+				fmt.Sprintf("operation %q.%q has %d parameters, maximum is %d including out parameters",
+					iface.Name, op.Name, len(op.Params), maxFieldTag))
+		}
 		seenParams := make(map[string]bool)
 		routeKeyCount := 0
 		for _, param := range op.Params {
@@ -389,8 +406,19 @@ func (p *DescriptorPool) validateDefaultValue(
 			collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
 				fmt.Sprintf("incompatible default value %q (const of type %s) for %s of type %s",
 					raw, c.Type.TypeName(), subject, t.TypeName()))
+			return
 		}
-		return
+		// Check the final value against the destination even for narrowing,
+		// sign changes and references through several constants.
+		resolved, err := p.resolveLiteral(fd, currentNs, raw)
+		if err != nil {
+			collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol, err.Error())
+			return
+		}
+		if b, ok := t.(*ast.BuiltinType); ok && (b.Kind == ast.KindString || b.Kind == ast.KindBool) {
+			return
+		}
+		raw = resolved
 	}
 
 	switch v := t.(type) {
@@ -407,24 +435,39 @@ func (p *DescriptorPool) validateDefaultValue(
 					fmt.Sprintf("incompatible default value %q for string %s (expected string literal)", raw, subject))
 			}
 		case ast.KindByte, ast.KindShort, ast.KindInt, ast.KindLong:
+			var err error
+			name := v.TypeName()
 			if v.IsUnsigned {
+				bits := v.UnsignedBits()
+				name = map[int]string{8: "unsigned byte", 16: "unsigned short", 32: "unsigned int"}[bits]
 				if strings.HasPrefix(raw, "-") {
 					collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-						fmt.Sprintf("negative default value %q for %s (%s)", raw, v.TypeName(), subject))
+						fmt.Sprintf("negative default value %q for %s (%s)", raw, name, subject))
 					return
 				}
-				if _, err := strconv.ParseUint(raw, 0, 64); err != nil {
-					collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-						fmt.Sprintf("incompatible default value %q for integer %s (%s)", raw, v.TypeName(), subject))
-				}
+				_, err = strconv.ParseUint(raw, 0, bits)
 			} else {
-				if _, err := strconv.ParseInt(raw, 0, 64); err != nil {
-					collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-						fmt.Sprintf("incompatible default value %q for integer %s (%s)", raw, v.TypeName(), subject))
-				}
+				bits := map[ast.BuiltinKind]int{ast.KindByte: 8, ast.KindShort: 16, ast.KindInt: 32, ast.KindLong: 64}[v.Kind]
+				_, err = strconv.ParseInt(raw, 0, bits)
+			}
+			if err != nil {
+				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
+					fmt.Sprintf("incompatible default value %q for integer %s (%s): invalid or out of range", raw, name, subject))
 			}
 		case ast.KindFloat, ast.KindDouble:
-			if f, err := strconv.ParseFloat(raw, 64); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			raw = decimalFloatInput(raw)
+			bits := 64
+			if v.Kind == ast.KindFloat {
+				bits = 32
+			}
+			f, err := strconv.ParseFloat(raw, bits)
+			// ParseFloat silently rounds extremely small nonzero inputs to zero.
+			// Check the significand, not the exponent (0e-50 is a valid zero).
+			significand, _, _ := strings.Cut(strings.ToLower(raw), "e")
+			if err == nil && f == 0 && strings.ContainsAny(significand, "123456789") {
+				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
+					fmt.Sprintf("floating-point default %q underflows to zero for %s (%s)", raw, v.TypeName(), subject))
+			} else if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
 					fmt.Sprintf("incompatible default value %q for floating-point %s (%s)", raw, v.TypeName(), subject))
 			}
@@ -436,11 +479,7 @@ func (p *DescriptorPool) validateDefaultValue(
 			if v.ResolvedEnum == nil {
 				return
 			}
-			// Accept integer literal or valid member of this enum (bare or scoped).
-			if _, err := strconv.ParseInt(raw, 0, 64); err == nil {
-				return
-			}
-			if !enumHasMember(v.ResolvedEnum, raw) {
+			if enumDefaultName(v.ResolvedEnum, raw) == "" {
 				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
 					fmt.Sprintf("incompatible default value %q for enum %s (%s)", raw, v.ResolvedSID, subject))
 			}
@@ -452,6 +491,33 @@ func (p *DescriptorPool) validateDefaultValue(
 	case *ast.VectorType, *ast.MapType:
 		collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
 			fmt.Sprintf("container type %s (%s) cannot have a default value %q", t.TypeName(), subject, raw))
+	}
+}
+
+// A compatible integer constant can be written in hex. Backends which
+// suffix floating literals with F or D would otherwise change the integer.
+func decimalFloatInput(raw string) string {
+	if n, err := strconv.ParseInt(raw, 0, 64); err == nil {
+		return strconv.FormatInt(n, 10)
+	}
+	return raw
+}
+
+func (p *DescriptorPool) resolveLiteral(fd *FileDescriptor, namespace, value string) (string, error) {
+	seen := make(map[*ast.Const]bool)
+	for {
+		c := p.lookupConst(fd, namespace, value)
+		if c == nil {
+			return value, nil
+		}
+		if seen[c] {
+			return "", fmt.Errorf("cyclic constant reference %s in %s", value, namespace)
+		}
+		seen[c] = true
+		if ns, _, ok := strings.Cut(value, "::"); ok {
+			namespace = ns
+		}
+		value = c.Value
 	}
 }
 
@@ -483,7 +549,7 @@ func typesCompatibleForDefault(target, source ast.Type) bool {
 		if tb.Kind == sb.Kind {
 			return true
 		}
-		// Allow integer widening and integer -> float/double consts
+		// Integer conversions are range-checked after resolving references.
 		if isIntegerKind(tb.Kind) && isIntegerKind(sb.Kind) {
 			return true
 		}
@@ -508,44 +574,28 @@ func isIntegerKind(k ast.BuiltinKind) bool {
 	}
 }
 
-func enumHasMember(e *ast.Enum, raw string) bool {
-	if e == nil || raw == "" || raw[0] == '"' {
-		return false
+// Numeric defaults must denote a declared member. For aliases use the
+// first declaration, while symbolic defaults retain their specified name.
+func enumDefaultName(e *ast.Enum, raw string) string {
+	if e == nil || raw == "" {
+		return ""
 	}
-	// Strip optional leading namespace and/or enum name prefix:
-	//   MEMBER
-	//   EnumName::MEMBER
-	//   Ns::MEMBER
-	//   Ns::EnumName::MEMBER
-	parts := strings.Split(raw, "::")
-	memberName := parts[len(parts)-1]
-
-	// If qualified, check prefix matches enum's namespace and/or enum name.
-	if len(parts) == 2 {
-		enumNs := ""
-		if idx := strings.LastIndex(e.SID, "::"); idx >= 0 {
-			enumNs = e.SID[:idx]
+	n, err := strconv.ParseInt(raw, 0, 64)
+	name := raw
+	if i := strings.LastIndex(raw, "::"); i >= 0 {
+		prefix := raw[:i]
+		ns, _, _ := strings.Cut(e.SID, "::")
+		if prefix != e.Name && prefix != ns && prefix != e.SID {
+			return ""
 		}
-		if parts[0] != e.Name && parts[0] != enumNs {
-			return false
-		}
-	} else if len(parts) >= 3 {
-		enumNs := ""
-		if idx := strings.LastIndex(e.SID, "::"); idx >= 0 {
-			enumNs = e.SID[:idx]
-		}
-		prefixNs := strings.Join(parts[:len(parts)-2], "::")
-		if prefixNs != enumNs || parts[len(parts)-2] != e.Name {
-			return false
-		}
+		name = raw[i+2:]
 	}
-
 	for _, m := range e.Members {
-		if m.Name == memberName {
-			return true
+		if m.Name == name || (err == nil && m.Value == n) {
+			return m.Name
 		}
 	}
-	return false
+	return ""
 }
 
 func spanFile(span ast.SourceSpan, fallback string) string {
@@ -555,10 +605,10 @@ func spanFile(span ast.SourceSpan, fallback string) string {
 	return fallback
 }
 
-// FreeTagRange represents an inclusive range [Start, End] of unused field tags (End == -1 means unbounded/max).
+// FreeTagRange represents an inclusive range [Start, End] of unused field tags (End == -1 means protocol maximum).
 type FreeTagRange struct {
 	Start int
-	End   int // -1 means "max" (open-ended)
+	End   int // -1 means "max" (255)
 }
 
 func (r FreeTagRange) String() string {
@@ -571,7 +621,7 @@ func (r FreeTagRange) String() string {
 	return fmt.Sprintf("%d-%d", r.Start, r.End)
 }
 
-// ComputeFreeTags returns the sorted unused non-negative field tag ranges for a struct
+// ComputeFreeTags returns the sorted unused wire field tag ranges for a struct
 // (mirroring `protoc --print_free_field_numbers`).
 func ComputeFreeTags(s *ast.Struct) []FreeTagRange {
 	if s == nil {
@@ -580,7 +630,7 @@ func ComputeFreeTags(s *ast.Struct) []FreeTagRange {
 	used := make([]int, 0, len(s.Fields))
 	seen := make(map[int]bool, len(s.Fields))
 	for _, f := range s.Fields {
-		if f.Tag >= 0 && !seen[f.Tag] {
+		if f.Tag >= 0 && f.Tag <= maxFieldTag && !seen[f.Tag] {
 			seen[f.Tag] = true
 			used = append(used, f.Tag)
 		}
@@ -595,7 +645,9 @@ func ComputeFreeTags(s *ast.Struct) []FreeTagRange {
 		}
 		next = tag + 1
 	}
-	ranges = append(ranges, FreeTagRange{Start: next, End: -1})
+	if next <= maxFieldTag {
+		ranges = append(ranges, FreeTagRange{Start: next, End: -1})
+	}
 	return ranges
 }
 

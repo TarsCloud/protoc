@@ -1,0 +1,15 @@
+module Changes {
+    struct Required { 5 require string nickname; };
+    struct Moved { 6 require string name; };
+    struct WrongType { 1 require int name; };
+    struct Reused { 1 require string email; };
+    struct Defaulted { 5 optional string nickname = "Guest"; };
+};
+
+module Before {
+    interface Window { int width(int start, int end); };
+};
+
+module After {
+    interface Window { int width(int end, int start); };
+};

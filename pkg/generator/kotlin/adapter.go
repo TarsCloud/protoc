@@ -13,6 +13,7 @@ package kotlin
 
 import (
 	"fmt"
+	"github.com/TarsCloud/protoc/internal/jvm"
 
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -34,7 +35,12 @@ func NewCodeGenerator() compiler.CodeGenerator {
 			if err := gen.ApplyOptions(req.Options); err != nil {
 				return err
 			}
-			files, err := gen.GenerateFiles(req.Document, req.BaseName)
+			doc, constants, err := jvm.Prepare(req)
+			gen.constants = constants
+			if err != nil {
+				return err
+			}
+			files, err := gen.GenerateFiles(doc, req.BaseName)
 			if err != nil {
 				return err
 			}

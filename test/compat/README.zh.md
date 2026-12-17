@@ -22,7 +22,7 @@ bash protoc/test/interop/run_4x4.sh
 - 验证已有程序时跳过构建编译器的两行，直接将 TARSC_EXECUTABLE 设为绝对路径。互通脚本也接受 TARSC_BIN。两者冲突或路径无效时直接失败，均未设置时只构建一次。Go 互通端和旧版对照工具仍需 Go。
 - 基线脚本核对 Git 提交，纯源码归档标为未核验。可用 --workspace 指定独立参考目录，--cpp-tool 指定对应提交构建的旧 tars2cpp。
 - 互通脚本优先使用 TARSCPP_INSTALL 指定的 SDK，否则使用 TARSCPP_DIR 下的构建目录。TARSCPP_SSL_LIBDIR 可指定 OpenSSL 静态库目录。TARSJAVA_CP 可覆盖 TARSJAVA_DIR 下的 installDist 类路径。使用绝对路径，预留本机 19101–19104 和 19202 端口。缓存齐全后可设置 CARGO_NET_OFFLINE=true 并为 Gradle 增加 --offline。
-- 检查 test/compat/.logs/baseline.json 中的版本、命令、退出码、IDL 和输出摘要。Rust 新增类型化推送回调，严格校验[新旧文件的 SHA-256](rust-push-sha256.json)。50 个 Java 文件要求逐字节一致。另 8 个 Java 文件因 BIN-15 和 BIN-18 的可选字段规则变更，严格校验[新旧文件的 SHA-256](java-optional-sha256.json)。[十四目标编解码测试](../conformance/README.md)另行验证线上字节。C++ 要求文件路径相同，发现 [已知差异](cpp-known-gaps.json) 之外的新缺失声明会失败。比对 cpp.diff 和声明快照，修复后同步缩减差异表。文本扫描无法完整证明签名、ABI 和回调兼容。
+- 检查 test/compat/.logs/baseline.json 中的版本、命令、退出码、IDL 和输出摘要。Rust 新增类型化推送回调，严格校验[新旧文件的 SHA-256](rust-push-sha256.json)。Rust 枚举未指定默认值时使用零值。58 个 Java 文件均新增来源标记，其中 8 个还有 BIN-15 和 BIN-18 的可选字段变更。全部严格校验[新旧文件的 SHA-256](java-optional-sha256.json)。[十四目标编解码测试](../conformance/README.md)另行验证线上字节。C++ 要求文件路径相同，发现 [已知差异](cpp-known-gaps.json) 之外的新缺失声明会失败。比对 cpp.diff 和声明快照，修复后同步缩减差异表。文本扫描无法完整证明签名、ABI 和回调兼容。
 - 检查 test/interop/.logs/ 下的 compiler.log、构建日志、各组合日志和 matrix.tsv。每组必须退出码为零且输出目标地址对应的成功标记。要求 16 个不同组合通过且总脚本退出码为零。下一次运行前归档结果。此矩阵仅覆盖共享测试协议。
 
 ## 真实项目离线复测

@@ -68,6 +68,15 @@ def check(tmp):
     manifest = tmp/'outputs.json'
     subprocess.run([exe, '--cpp_out='+str(out), '--manifest_out='+str(manifest), ROOT/'hello.tars'], check=True)
     assert (out/'hello.h').is_file() and json.loads(manifest.read_text())['files'] == [str(out/'hello.h')]
+    # Windows runners check out on D: and generate under C:. Rebuilding
+    # across volumes must retain ownership and reject a different hello.tars.
+    header = (out/'hello.h').read_bytes()
+    subprocess.run([exe, '--cpp_out='+str(out), ROOT/'hello.tars'], check=True)
+    other = tmp/'hello.tars'
+    shutil.copyfile(ROOT/'hello.tars', other)
+    conflict = subprocess.run([exe, '--cpp_out='+str(out), other], capture_output=True)
+    assert conflict.returncode and b'conflicting outputs' in conflict.stderr
+    assert (out/'hello.h').read_bytes() == header
     run('uninstall', *opts)
     assert not exe.exists()
     sdk = Path(run('bundle', *local, '--prefix', tmp / 'package'))

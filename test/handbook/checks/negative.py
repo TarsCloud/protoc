@@ -28,7 +28,9 @@ def cancellation(cwd, demo):
     # Replace the launcher in the disposable fixture, never in the checkout.
     (demo / "run.sh").write_text('echo $$ > "$PROBE"\nexec sleep 30\n')
     probe = cwd / "probe"
-    cmd = ["bash", SUITE / "verify.sh", "swift"]
+    # The missing-SDK check launches demo/run.sh before any SDK build.
+    # A Swift invocation first compiles unrelated examples on a cold runner.
+    cmd = ["bash", SUITE / "verify.sh", "negative-core"]
     for sig in (signal.SIGTERM, signal.SIGHUP):
         probe.unlink(missing_ok=True)
         with process(cmd, cwd, cwd / "signal.log", dict(os.environ, PROBE=str(probe), TARS_DOCS_DIR=str(demo.parents[2]))) as proc:

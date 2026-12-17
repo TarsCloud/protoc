@@ -11,8 +11,8 @@ import (
 )
 
 // SourceMarker identifies the generator and contributing inputs across CLI
-// invocations. Use the path relative to the output root, not a basename,
-// machine-specific absolute path, or a digest of the mutable IDL contents.
+// invocations. Prefer the path relative to the output root so moving a
+// workspace or editing an IDL does not change its identity.
 // Shared runtime files, package initializers and archives have no single owner.
 func (r *GenerateRequest) SourceMarker(rel, comment string, owners ...*FileDescriptor) (string, error) {
 	if r == nil || r.File == nil || r.OutputTarget == "" {
@@ -44,9 +44,14 @@ func (r *GenerateRequest) SourceMarker(rel, comment string, owners ...*FileDescr
 		if err != nil {
 			return "", err
 		}
-		key, err := filepath.Rel(root, src)
-		if err != nil {
-			return "", err
+		// Different Windows drives or UNC shares have no relative path.
+		// Hash the full source path in that case to distinguish same-name IDLs.
+		key := src
+		if strings.EqualFold(filepath.VolumeName(root), filepath.VolumeName(src)) {
+			key, err = filepath.Rel(root, src)
+			if err != nil {
+				return "", err
+			}
 		}
 		key = filepath.ToSlash(key)
 		if fd.descriptorPath != "" {

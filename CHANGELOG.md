@@ -2,6 +2,10 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
+## Unreleased
+
+- Compiler, legacy and installation commands select Chinese or English from the locale. Override with `--lang=en|zh` or `TARSC_LANG`. Generated files and machine-readable output stay unchanged.
+
 ## 1.1.1 (2026-12-18)
 
 - Share a version banner and contact email across language tools, `tars2case` and `tarsmerge`. The `tars2case --version` command now prints the full banner.

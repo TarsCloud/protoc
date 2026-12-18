@@ -7,12 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 	"github.com/TarsCloud/protoc/pkg/generator/testcase"
 	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
-func generateCases(args []string, stdout io.Writer) error {
+func generateCases(args []string, stdout io.Writer, lang i18n.Language) error {
 	var inputs []string
 	var dir, out string
 	mode := testcase.Benchmark
@@ -22,10 +23,10 @@ func generateCases(args []string, stdout io.Writer) error {
 		name, value, hasValue := strings.Cut(arg, "=")
 		switch name {
 		case "-h", "--help":
-			_, err := fmt.Fprintln(stdout, "tars2case [--json | --web] [--dir=DIR] [--out=NAME] [-I DIR] INPUT.tars ...")
+			_, err := fmt.Fprintln(stdout, lang.Text("Usage: ", "用法: ")+"tars2case [--json | --web] [--dir=DIR] [--out=NAME] [-I DIR] INPUT.tars ... [--lang=en|zh]")
 			return err
 		case "--version":
-			return NewCLI().WriteVersion(stdout)
+			return NewCLI().WriteVersionIn(stdout, string(lang))
 		case "--web":
 			mode = testcase.Web
 		case "--json":
@@ -36,19 +37,19 @@ func generateCases(args []string, stdout io.Writer) error {
 			if !hasValue {
 				i++
 				if i >= len(args) {
-					return fmt.Errorf("missing value for %s", name)
+					return i18n.Errorf("missing value for %s", "选项 %s 缺少参数值", name)
 				}
 				value = args[i]
 			}
 			if value == "" {
-				return fmt.Errorf("empty value for %s", name)
+				return i18n.Errorf("empty value for %s", "选项 %s 的值为空", name)
 			}
 			switch name {
 			case "--dir":
 				dir = value
 			case "--out":
 				if filepath.Base(value) != value || strings.ContainsAny(value, "/\\:") {
-					return fmt.Errorf("--out requires a basename")
+					return i18n.Errorf("--out requires a basename", "--out 只接受文件名")
 				}
 				out = value
 			default:
@@ -62,18 +63,18 @@ func generateCases(args []string, stdout io.Writer) error {
 				continue
 			}
 			if strings.HasPrefix(arg, "-") || filepath.Ext(arg) != ".tars" {
-				return fmt.Errorf("invalid argument %q", arg)
+				return i18n.Errorf("invalid argument %q", "无效的参数 %q", arg)
 			}
 			inputs = append(inputs, arg)
 		}
 	}
 	if len(inputs) == 0 {
-		return fmt.Errorf("expected at least one .tars file")
+		return i18n.Errorf("expected at least one .tars file", "请至少指定一个 .tars 文件")
 	}
 	for _, input := range inputs {
 		tree.MapPath("", filepath.Dir(input))
 	}
-	_, files, err := compiler.NewImporter(tree, parser.NewListErrorCollector()).Import(inputs...)
+	_, files, err := compiler.NewImporter(tree, parser.WithLanguage(parser.NewListErrorCollector(), string(lang))).Import(inputs...)
 	if err != nil {
 		return err
 	}

@@ -774,6 +774,7 @@ module Svc {
 }
 
 func TestWireTagLimit(t *testing.T) {
+	t.Setenv("TARSC_LANG", "en")
 	file := filepath.Join(t.TempDir(), "Limit.tars")
 	for _, tag := range []int{255, 256} {
 		input := fmt.Sprintf("module M { struct T { %d require int n; }; };", tag)
@@ -803,6 +804,7 @@ func TestWireTagLimit(t *testing.T) {
 }
 
 func TestOperationWireTagLimit(t *testing.T) {
+	t.Setenv("TARSC_LANG", "en")
 	for _, direction := range []string{"in", "out", "mixed"} {
 		for _, count := range []int{255, 256} {
 			t.Run(fmt.Sprintf("%s-%d", direction, count), func(t *testing.T) {

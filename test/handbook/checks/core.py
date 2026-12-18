@@ -137,6 +137,10 @@ RELEASES = {
 }
 
 
+def has_version(info, version):
+    return bool(re.search(r"^(?:版本|Version): " + re.escape(version) + "$", info, re.M))
+
+
 def baseline():
     binary = Path(compiler_path())
     info = subprocess.check_output([binary, "--version"], text=True, stderr=subprocess.STDOUT, timeout=15)
@@ -144,10 +148,10 @@ def baseline():
     selected = os.getenv("TARS_HANDBOOK_BASELINE")
     if not selected:
         selected = next((name for name, commit in RELEASES.items()
-                         if commit in info and f"版本: {name}\n" in info), None)
+                         if commit in info and has_version(info, name)), None)
     # The current release cannot contain its own commit hash. Use the pinned
     # checkout from the matching guide, retaining the original build above.
-    if not selected and "版本: 1.1.1\n" in info:
+    if not selected and has_version(info, "1.1.1"):
         guide = GUIDE / "getting-started.md"
         if guide.is_file():
             pin = re.search(r"^git -C protoc checkout --detach ([0-9a-f]{40})$", guide.read_text(), re.M)

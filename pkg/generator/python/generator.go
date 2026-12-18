@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -42,18 +43,18 @@ var keyword = regexp.MustCompile(`^(False|None|True|and|as|assert|async|await|br
 
 func validateImports(req *compiler.GenerateRequest) error {
 	if keyword.MatchString(req.BaseName) {
-		return fmt.Errorf("Python keyword %q cannot be an IDL basename", req.BaseName)
+		return i18n.Errorf("Python keyword %q cannot be an IDL basename", "Python 关键字 %q 不能作为 IDL 文件名", req.BaseName)
 	}
 	if req.File != nil {
 		for _, file := range append([]*compiler.FileDescriptor{req.File}, req.File.TransitiveDeps...) {
 			base := strings.TrimSuffix(filepath.Base(file.Name), filepath.Ext(file.Name))
 			if keyword.MatchString(base) {
-				return fmt.Errorf("Python keyword %q cannot be an IDL basename", base)
+				return i18n.Errorf("Python keyword %q cannot be an IDL basename", "Python 关键字 %q 不能作为 IDL 文件名", base)
 			}
 			if req.Option("layout", "") != "flat" {
 				for _, ns := range file.Document.Namespaces {
 					if keyword.MatchString(ns.Name) {
-						return fmt.Errorf("Python keyword %q cannot be a package name", ns.Name)
+						return i18n.Errorf("Python keyword %q cannot be a package name", "Python 关键字 %q 不能作为包名", ns.Name)
 					}
 				}
 			}
@@ -61,7 +62,7 @@ func validateImports(req *compiler.GenerateRequest) error {
 	}
 	for _, part := range strings.Split(req.Option("import_prefix", ""), ".") {
 		if keyword.MatchString(part) {
-			return fmt.Errorf("Python keyword %q in import prefix", part)
+			return i18n.Errorf("Python keyword %q in import prefix", "导入前缀中包含 Python 关键字 %q", part)
 		}
 	}
 	return nil
@@ -93,7 +94,7 @@ func NewCodeGenerator() compiler.CodeGenerator {
 			g.flat = req.Option("layout", "") == "flat"
 			if prefix := req.Option("import_prefix", ""); prefix != "" {
 				if !regexp.MustCompile(`^[a-zA-Z_]\w*(\.[a-zA-Z_]\w*)*$`).MatchString(prefix) {
-					return fmt.Errorf("invalid Python import prefix %q", prefix)
+					return i18n.Errorf("invalid Python import prefix %q", "无效的 Python 导入前缀 %q", prefix)
 				}
 				g.prefix = prefix + "."
 			}
@@ -313,7 +314,7 @@ func (g *Generator) render(ctx *compiler.GeneratorContext, req *compiler.Generat
 			}
 			for _, name := range names {
 				if owner, ok := owners[name]; ok {
-					return fmt.Errorf("Python flat layout: %s and %s both export %s in %s.py; use the native layout", owner, ns.Name, name, req.BaseName)
+					return i18n.Errorf("Python flat layout: %s and %s both export %s in %s.py; use the native layout", "Python 扁平布局中 %s 和 %s 都导出 %s（%s.py），请使用原生布局", owner, ns.Name, name, req.BaseName)
 				}
 				owners[name] = ns.Name
 			}

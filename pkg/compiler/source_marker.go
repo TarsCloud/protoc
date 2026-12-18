@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 // SourceMarker identifies the generator and contributing inputs across CLI
@@ -88,7 +90,7 @@ func (r *GenerateRequest) SourceMarker(rel, comment string, owners ...*FileDescr
 			legacyID = strings.Contains(string(header), signature)
 		}
 		if oldSwift || (strings.HasPrefix(line, prefix) && existing != marker && !legacyID) {
-			return "", fmt.Errorf("conflicting outputs for %q: owned by another IDL, input set or generator; regenerate the complete set in a separate output directory", path)
+			return "", i18n.Errorf("conflicting outputs for %q: owned by another IDL, input set or generator; regenerate the complete set in a separate output directory", "输出文件 %q 冲突，已属于其他 IDL、输入集或生成器，请在独立输出目录中重新生成完整文件集", path)
 		}
 	} else if !os.IsNotExist(err) {
 		return "", err

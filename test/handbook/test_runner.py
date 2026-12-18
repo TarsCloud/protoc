@@ -25,6 +25,7 @@ class RunnerTest(unittest.TestCase):
         text = "均锁定 `1.2.3`，其编译器提交为 `aaaaaaa`"
         info = "版本: 1.2.3\n构建: (" + data["commit"] + ")"
         verify_lock(text, data, b"local", info)
+        verify_lock(text, data, b"local", info.replace("版本", "Version").replace("构建", "Build"))
         for doc, binary, version in ((text.replace("1.2.3", "9.9.9"), b"local", info),
                                      (text.replace("aaaaaaa", "deadbee"), b"local", info),
                                      (text, b"other", info), (text, b"bad", info),

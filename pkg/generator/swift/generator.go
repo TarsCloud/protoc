@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -53,13 +54,13 @@ func NewCodeGenerator() compiler.CodeGenerator {
 				g.modelsOnly = req.BoolOption("models_only", false)
 				g.codecOnly = req.BoolOption("codec_only", false)
 				if g.codecOnly && g.modelsOnly {
-					return fmt.Errorf("codec_only and models_only are mutually exclusive")
+					return i18n.Errorf("codec_only and models_only are mutually exclusive", "codec_only 和 models_only 不能同时使用")
 				}
 				if g.modelsOnly {
 					g.prepareModels(req)
 					g.request = req
 				} else if req.BoolOption("namespaced", false) {
-					return fmt.Errorf("Swift namespaced requires models_only")
+					return i18n.Errorf("Swift namespaced requires models_only", "Swift namespaced 需要 models_only")
 				}
 				doc, err := req.ResolvedDocument(true)
 				if err != nil {
@@ -128,7 +129,7 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 		}
 		source, err := g.request.SourceMarker(filepath.Join(ns.Name, name+"Types.swift"), "//")
 		if err != nil {
-			return fmt.Errorf("Swift models_only: %w (consider namespaced)", err)
+			return i18n.Errorf("Swift models_only: %w (consider namespaced)", "Swift models_only: %w（建议使用 namespaced）", err)
 		}
 		sb.WriteString(source)
 	}
@@ -171,7 +172,7 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 			if g.codecOnly {
 				for _, f := range s.Fields {
 					if _, ok := f.Type.(*ast.BuiltinType); !ok && g.toSwiftType(f.Type) != "Data" {
-						return fmt.Errorf("Swift codec_only supports scalar and vector<byte> fields, unsupported field %s.%s", s.Name, f.Name)
+						return i18n.Errorf("Swift codec_only supports scalar and vector<byte> fields, unsupported field %s.%s", "Swift codec_only 仅支持标量和 vector<byte>，不支持字段 %s.%s", s.Name, f.Name)
 					}
 				}
 			}

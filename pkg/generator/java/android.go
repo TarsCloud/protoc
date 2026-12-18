@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/internal/jvm"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
@@ -32,7 +33,7 @@ func NewAndroidCodeGenerator() compiler.CodeGenerator {
 func generateAndroid(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
 	g := &androidGenerator{Generator: NewGenerator(""), prefix: "prx", runtime: "com.tars", checkDefaults: true}
 	if req.Options["base-package"] != "" && req.Options["package_prefix"] != "" {
-		return fmt.Errorf("choose one of base-package and package_prefix")
+		return i18n.Errorf("choose one of base-package and package_prefix", "base-package 和 package_prefix 只能指定一个")
 	}
 	for k, v := range req.Options {
 		switch k {
@@ -40,14 +41,14 @@ func generateAndroid(req *compiler.GenerateRequest, ctx *compiler.GeneratorConte
 			g.prefix = strings.TrimSuffix(v, ".")
 		case "runtime":
 			if v != "tarsjava" || req.Options["extends-package"] != "" {
-				return fmt.Errorf("Android runtime must be tarsjava without extends-package")
+				return i18n.Errorf("Android runtime must be tarsjava without extends-package", "Android 运行时须为 tarsjava，且不能指定 extends-package")
 			}
 		case "extends-package":
 			g.runtime = strings.TrimSuffix(v, ".")
 		case "not-force-array", "check-default", "with-JavaBeanRule", "client":
 			b, err := strconv.ParseBool(v)
 			if err != nil {
-				return fmt.Errorf("invalid Android option %s=%q", k, v)
+				return i18n.Errorf("invalid Android option %s=%q", "无效的 Android 选项 %s=%q", k, v)
 			}
 			switch k {
 			case "not-force-array":
@@ -60,7 +61,7 @@ func generateAndroid(req *compiler.GenerateRequest, ctx *compiler.GeneratorConte
 				g.bean = b
 			}
 		default:
-			return fmt.Errorf("unsupported Android codec option %q", k)
+			return i18n.Errorf("unsupported Android codec option %q", "不支持的 Android 编解码选项 %q", k)
 		}
 	}
 	if g.client {
@@ -69,10 +70,10 @@ func generateAndroid(req *compiler.GenerateRequest, ctx *compiler.GeneratorConte
 		}
 	}
 	if g.client && req.Options["extends-package"] != "" && g.runtime != "com.tars" {
-		return fmt.Errorf("Android client requires tars-codec stream types")
+		return i18n.Errorf("Android client requires tars-codec stream types", "Android 客户端需要 tars-codec 流类型")
 	}
 	if !androidPackage.MatchString(g.prefix) || !androidPackage.MatchString(g.runtime) {
-		return fmt.Errorf("invalid Android package prefix")
+		return i18n.Errorf("invalid Android package prefix", "无效的 Android 包前缀")
 	}
 	g.runtime += ".tup.tars"
 	g.baseClass, g.displayer = g.runtime+".TarsStruct", g.runtime+".TarsDisplayer"

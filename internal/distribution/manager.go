@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 func userRoot() (string, error) {
@@ -61,7 +63,7 @@ func share(path string) error {
 		// replacing its bundled bootstrap or allowing network access.
 		dest, err := (selection{l.Version, a.BinarySHA}).path()
 		if err != nil {
-			return fmt.Errorf("SDK SHA256 mismatch and no locked copy: %w", err)
+			return i18n.Errorf("SDK SHA256 mismatch and no locked copy: %w", "SDK 的 SHA256 不匹配，且没有锁定的副本: %w", err)
 		}
 		fmt.Println(dest)
 		return nil
@@ -84,7 +86,7 @@ type selection struct {
 
 func (s selection) path() (string, error) {
 	if !versionPattern.MatchString(s.Version) || !shaPattern.MatchString(s.Digest) {
-		return "", errors.New("invalid compiler selection")
+		return "", i18n.Errorf("invalid compiler selection", "编译器选择无效")
 	}
 	root, err := cacheRoot()
 	if err != nil {
@@ -92,7 +94,7 @@ func (s selection) path() (string, error) {
 	}
 	path := filepath.Join(root, s.Version, Host(), s.Digest, Exe(Host()))
 	if !matches(path, s.Digest) {
-		return "", fmt.Errorf("missing or corrupt compiler: %s", path)
+		return "", i18n.Errorf("missing or corrupt compiler: %s", "编译器不存在或已损坏: %s", path)
 	}
 	return path, nil
 }
@@ -143,7 +145,7 @@ func active(root string) (profile, error) {
 		return state, nil
 	}
 	if err != nil || filepath.Dir(target) != filepath.Join(root, "profiles") {
-		return state, fmt.Errorf("refusing to replace unmanaged %s", bin)
+		return state, i18n.Errorf("refusing to replace unmanaged %s", "拒绝替换未受管理的 %s", bin)
 	}
 	raw, err := os.ReadFile(filepath.Join(target, ".profile"))
 	if err != nil {
@@ -190,7 +192,7 @@ func activate(root string, state profile, next selection) error {
 					return readErr
 				}
 				if Sum(data) != next.Digest {
-					return errors.New("compiler changed during installation")
+					return i18n.Errorf("compiler changed during installation", "安装期间编译器已更改")
 				}
 				err = os.WriteFile(path, data, 0755)
 			} else {
@@ -216,13 +218,17 @@ func activate(root string, state profile, next selection) error {
 }
 
 func manage(action string, args []string, version string) error {
-	fs := flag.NewFlagSet("tarsc "+action, flag.ContinueOnError)
+	return manageIn(i18n.Detect(), action, args, version)
+}
+
+func manageIn(lang i18n.Language, action string, args []string, version string) error {
+	fs := commandFlags(action, lang)
 	var requested, lock string
 	switch action {
 	case "share", "update-lock":
-		fs.StringVar(&lock, "lock", "tarsc.lock", "project lock path")
+		fs.StringVar(&lock, "lock", "tarsc.lock", lang.Text("project lock path", "项目锁文件路径"))
 	case "install":
-		fs.StringVar(&requested, "version", "", "signed release to install")
+		fs.StringVar(&requested, "version", "", lang.Text("signed release to install", "待安装的签名版本"))
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -232,10 +238,10 @@ func manage(action string, args []string, version string) error {
 	}
 	if action == "use" {
 		if fs.NArg() != 1 {
-			return errors.New("usage: tarsc use VERSION[@SHA256]")
+			return i18n.Errorf("usage: tarsc use VERSION[@SHA256]", "用法: tarsc use VERSION[@SHA256]")
 		}
 	} else if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+		return i18n.Errorf("unexpected argument %q", "多余的参数 %q", fs.Arg(0))
 	}
 	if action == "share" {
 		return share(lock)
@@ -260,7 +266,7 @@ func manage(action string, args []string, version string) error {
 	switch action {
 	case "uninstall":
 		if state.Current.Version == "" {
-			return errors.New("no managed installation")
+			return i18n.Errorf("no managed installation", "没有受管理的安装")
 		}
 		return os.Remove(filepath.Join(root, "bin"))
 	case "list", "use":
@@ -279,7 +285,7 @@ func manage(action string, args []string, version string) error {
 				fmt.Println(marker, key)
 			} else if fs.Arg(0) == s.Version || fs.Arg(0) == key {
 				if next.Version != "" {
-					return errors.New("multiple builds: use VERSION@SHA256")
+					return i18n.Errorf("multiple builds: use VERSION@SHA256", "存在多个构建，请使用 VERSION@SHA256")
 				}
 				next = s
 			}
@@ -288,12 +294,12 @@ func manage(action string, args []string, version string) error {
 			return nil
 		}
 		if next.Version == "" {
-			return errors.New("version not installed for this host")
+			return i18n.Errorf("version not installed for this host", "当前宿主机未安装此版本")
 		}
 	case "rollback":
 		next = state.Previous
 		if next.Version == "" {
-			return errors.New("no previous version")
+			return i18n.Errorf("no previous version", "没有可回退的版本")
 		}
 	case "install", "upgrade", "check-update", "update-lock":
 		if action == "install" && requested == "" {
@@ -306,7 +312,7 @@ func manage(action string, args []string, version string) error {
 				return err
 			}
 			if !versionPattern.MatchString(version) {
-				return errors.New("invalid version")
+				return i18n.Errorf("invalid version", "版本无效")
 			}
 			if _, err = cache(version, Asset{BinarySHA: digest}, "", self); err != nil {
 				return err
@@ -319,7 +325,7 @@ func manage(action string, args []string, version string) error {
 			}
 		}
 	default:
-		return errors.New("unknown management action")
+		return i18n.Errorf("unknown management action", "未知的管理命令")
 	}
 	if err = activate(root, state, next); err == nil {
 		fmt.Println(filepath.Join(root, "bin", Exe(Host())))

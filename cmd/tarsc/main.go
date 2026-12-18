@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/protoc/internal/distribution"
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 	"github.com/TarsCloud/protoc/pkg/generator/c"
 	"github.com/TarsCloud/protoc/pkg/generator/cpp"
@@ -66,8 +67,12 @@ func NewCLI() *compiler.CommandLineInterface {
 
 func main() {
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
-	toolArgs := os.Args[1:]
-	tools := map[string]func([]string, io.Writer) error{"tarsmerge": merge, "tars2case": generateCases}
+	lang, toolArgs, err := i18n.Detect().Extract(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tarsc:", err)
+		os.Exit(1)
+	}
+	tools := map[string]func([]string, io.Writer, i18n.Language) error{"tarsmerge": merge, "tars2case": generateCases}
 	if tools[name] == nil && legacyTools[name] == "" && len(toolArgs) > 0 {
 		switch toolArgs[0] {
 		case "case", "--compat=tars2case":
@@ -77,26 +82,26 @@ func main() {
 		}
 	}
 	if run := tools[name]; run != nil {
-		if err := run(toolArgs, os.Stdout); err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		if err := run(toolArgs, os.Stdout, lang); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", name, lang.Error(err))
 			os.Exit(1)
 		}
 		return
 	}
-	if len(os.Args) > 1 && legacyTools[name] == "" {
-		switch os.Args[1] {
+	if len(toolArgs) > 0 && legacyTools[name] == "" {
+		switch toolArgs[0] {
 		case "resolve", "install", "uninstall", "bundle", "share", "list", "use", "rollback", "upgrade", "check-update", "update-lock":
-			if err := distribution.Command(os.Args[1], os.Args[2:], Version); err != nil {
-				fmt.Fprintln(os.Stderr, "tarsc:", err)
+			if err := distribution.CommandIn(lang, toolArgs[0], toolArgs[1:], Version); err != nil {
+				fmt.Fprintln(os.Stderr, "tarsc:", lang.Error(err))
 				os.Exit(1)
 			}
 			return
 		}
 	}
-	args, err := compatArgs(name, os.Args[1:])
+	args, err := compatArgs(name, toolArgs)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, lang.Error(err))
 		os.Exit(1)
 	}
-	os.Exit(NewCLI().Run(args))
+	os.Exit(NewCLI().Run(append([]string{"--lang=" + string(lang)}, args...)))
 }

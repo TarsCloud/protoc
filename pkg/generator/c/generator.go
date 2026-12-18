@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -84,7 +85,7 @@ type member struct {
 // allocate their elements until decode, so only direct cycles are invalid.
 func checkCycles(s *ast.Struct, state map[*ast.Struct]int) error {
 	if state[s] == 1 {
-		return fmt.Errorf("C codec cannot eagerly allocate recursive struct %s", s.Name)
+		return i18n.Errorf("C codec cannot eagerly allocate recursive struct %s", "C 编解码器不能预先分配递归结构体 %s", s.Name)
 	}
 	if state[s] == 2 {
 		return nil
@@ -106,10 +107,10 @@ func members(req *compiler.GenerateRequest, ns string, s *ast.Struct) ([]member,
 	for _, f := range s.Fields {
 		m := member{Field: f, ctype: describe(f.Type), initial: "0"}
 		if m.name == "" || f.Tag < 0 || f.Tag > 255 {
-			return nil, fmt.Errorf("unsupported C field %s.%s (tag %d)", s.Name, f.Name, f.Tag)
+			return nil, i18n.Errorf("unsupported C field %s.%s (tag %d)", "不支持的 C 字段 %s.%s（标签 %d）", s.Name, f.Name, f.Tag)
 		}
 		if f.Name == "className" || f.Name == "writeTo" || f.Name == "readFrom" {
-			return nil, fmt.Errorf("field %s.%s conflicts with the TUP C ABI", s.Name, f.Name)
+			return nil, i18n.Errorf("field %s.%s conflicts with the TUP C ABI", "字段 %s.%s 与 TUP C ABI 冲突", s.Name, f.Name)
 		}
 		if ct, ok := f.Type.(*ast.CustomType); ok {
 			m.enum = ct.ResolvedKind == ast.ResolvedEnum
@@ -125,7 +126,7 @@ func members(req *compiler.GenerateRequest, ns string, s *ast.Struct) ([]member,
 			value := ""
 			if f.HasDefault {
 				if len(m.initial) < 2 || m.initial[0] != '"' {
-					return nil, fmt.Errorf("expected string literal for %s.%s", s.Name, f.Name)
+					return nil, i18n.Errorf("expected string literal for %s.%s", "%s.%s 应为字符串字面量", s.Name, f.Name)
 				}
 				value = m.initial[1 : len(m.initial)-1]
 			}
@@ -278,7 +279,7 @@ func generate(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) err
 	}
 	check, err := strconv.ParseBool(req.Option("check-default", "true"))
 	if err != nil {
-		return fmt.Errorf("invalid C check-default: %w", err)
+		return i18n.Errorf("invalid C check-default: %w", "无效的 C check-default: %w", err)
 	}
 	var h, c code
 	guard := compiler.HeaderGuard("C", req.BaseName, req.Document)

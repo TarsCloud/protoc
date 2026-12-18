@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -61,7 +62,7 @@ var packagePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Z
 func generateTup(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
 	prefix := strings.TrimSuffix(req.Option("base-package", "Com.QQ"), ".")
 	if !packagePattern.MatchString(prefix) {
-		return fmt.Errorf("invalid C# base package %q", prefix)
+		return i18n.Errorf("invalid C# base package %q", "无效的 C# 基础包 %q", prefix)
 	}
 	for _, ns := range req.Document.Namespaces {
 		dir := strings.ReplaceAll(prefix, ".", "/") + "/" + ns.Name + "/"

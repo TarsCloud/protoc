@@ -37,7 +37,7 @@ func projectRun(t *testing.T, wantError string, args ...string) {
 	cli := NewCLI()
 	cli.SetStdout(&log)
 	cli.SetStderr(&log)
-	status := cli.Run(args)
+	status := cli.Run(append([]string{"--lang=en"}, args...))
 	if (status == 0) != (wantError == "") || !strings.Contains(log.String(), wantError) {
 		t.Fatalf("%v: exit %d, expected %q: %s", args, status, wantError, log.String())
 	}
@@ -145,7 +145,7 @@ func TestMergeIncludePriority(t *testing.T) {
 	}{{nil, "21"}, {[]string{"-I", inc}, "99"}, {[]string{"-I" + inc}, "99"}} {
 		out := t.TempDir()
 		merged := filepath.Join(out, "All.tars")
-		if err := merge(append([]string{"--out=" + merged, input}, tc.opts...), &bytes.Buffer{}); err != nil {
+		if err := merge(append([]string{"--out=" + merged, input}, tc.opts...), &bytes.Buffer{}, "en"); err != nil {
 			t.Fatal(err)
 		}
 		projectRun(t, "", append([]string{"--go_out=" + out, input}, tc.opts...)...)

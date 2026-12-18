@@ -1,11 +1,12 @@
 package main
 
 import (
-	"fmt"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 // These are argument adapters, not a claim of runtime API compatibility.
@@ -19,7 +20,7 @@ func compatArgs(name string, args []string) ([]string, error) {
 	if len(args) > 0 && strings.HasPrefix(args[0], "--compat=") {
 		requested := strings.TrimPrefix(args[0], "--compat=")
 		if legacyTools[requested] == "" || (legacyTools[name] != "" && name != requested) {
-			return nil, fmt.Errorf("invalid or conflicting compatibility mode %q", requested)
+			return nil, i18n.Errorf("invalid or conflicting compatibility mode %q", "兼容模式无效或冲突: %q", requested)
 		}
 		name, args = requested, args[1:]
 	}
@@ -63,7 +64,7 @@ func compatArgs(name string, args []string) ([]string, error) {
 			}
 		}
 		switch {
-		case arg == "--version" || arg == "--help" || arg == "-h" || arg == "--no-color":
+		case arg == "--version" || arg == "--list-langs" || arg == "--help" || arg == "-h" || arg == "--no-color":
 			flags = append(flags, arg)
 			continue
 		case arg == "--with-tars" && (lang == "csharp" || lang == "objc" || lang == "c" || lang == "android" || lang == "cpp" || lang == "node" || lang == "python"):
@@ -88,7 +89,7 @@ func compatArgs(name string, args []string) ([]string, error) {
 			continue
 		case lang == "php" && (key == "--appName" || key == "--serverName" || key == "--objName" || key == "--namespacePrefix" || key == "--withServant"):
 			if !eq || value == "" || strings.Contains(value, ",") {
-				return nil, fmt.Errorf("invalid PHP option %q", arg)
+				return nil, i18n.Errorf("invalid PHP option %q", "无效的 PHP 选项 %q", arg)
 			}
 			flags = append(flags, "--php_opt="+arg[2:])
 			continue
@@ -111,21 +112,21 @@ func compatArgs(name string, args []string) ([]string, error) {
 		case lang == "go" && (key == "-outdir" || key == "-module" || key == "-include" || key == "-I" || key == "-tarsPath"):
 		case lang != "go" && (key == "--dir" || key == "--include"):
 		default:
-			return nil, fmt.Errorf("%s: unsupported legacy option %q", name, arg)
+			return nil, i18n.Errorf("%s: unsupported legacy option %q", "%s: 不支持的旧版选项 %q", name, arg)
 		}
 		if !eq {
 			i++
 			if i >= len(args) || strings.HasPrefix(args[i], "-") {
-				return nil, fmt.Errorf("%s: missing value for %s", name, key)
+				return nil, i18n.Errorf("%s: missing value for %s", "%s: 选项 %s 缺少参数值", name, key)
 			}
 			value = args[i]
 		}
 		if value == "" {
-			return nil, fmt.Errorf("%s: empty value for %s", name, key)
+			return nil, i18n.Errorf("%s: empty value for %s", "%s: 选项 %s 的值为空", name, key)
 		}
 		if (lang == "objc" && key == "--with-namespace") || (lang == "csharp" && key == "--base-package") || (lang == "android" && (key == "--base-package" || key == "--extends-package" || key == "--check-default")) {
 			if strings.Contains(value, ",") {
-				return nil, fmt.Errorf("invalid %s option %q", lang, arg)
+				return nil, i18n.Errorf("invalid %s option %q", "无效的 %s 选项 %q", lang, arg)
 			}
 			flags = append(flags, "--"+lang+"_opt="+key[2:]+"="+value)
 			continue
@@ -147,17 +148,17 @@ func compatArgs(name string, args []string) ([]string, error) {
 			flags = append(flags, "--python_opt=import_prefix="+value)
 		case "--rpc-path", "--stream-path":
 			if strings.Contains(value, ",") {
-				return nil, fmt.Errorf("%s: comma in module path", name)
+				return nil, i18n.Errorf("%s: comma in module path", "%s: 模块路径中不能有逗号", name)
 			}
 			flags = append(flags, "--node_opt="+key[2:]+"="+value)
 		case "--check-default":
 			if value != "true" && value != "false" {
-				return nil, fmt.Errorf("invalid --check-default value %q", value)
+				return nil, i18n.Errorf("invalid --check-default value %q", "无效的 --check-default 值 %q", value)
 			}
 			flags = append(flags, "--"+lang+"_opt=check-default="+value)
 		case "--header":
 			if strings.Contains(value, ",") {
-				return nil, fmt.Errorf("%s: comma in --header", name)
+				return nil, i18n.Errorf("%s: comma in --header", "%s: --header 中不能有逗号", name)
 			}
 			flags = append(flags, "--"+lang+"_opt=header="+value)
 		case "-module":

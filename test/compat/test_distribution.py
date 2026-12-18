@@ -30,7 +30,7 @@ def run(*args, error=None, **extra):
 
 
 def check(tmp):
-    BASE.update(TARSC_CACHE_DIR=str(tmp/'cache'), TARSC_OFFLINE='1')
+    BASE.update(TARSC_LANG="en", TARSC_CACHE_DIR=str(tmp/'cache'), TARSC_OFFLINE='1')
     prefix = tmp/'install with spaces'
     local = ('--assets', ASSETS)
     run('resolve', error='offline:')

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/parser"
 )
@@ -277,7 +278,7 @@ func (p *DescriptorPool) BuildFileDescriptorSet(primaryFiles []*FileDescriptor, 
 // MarshalDescriptorSetJSON encodes a FileDescriptorSet as indented JSON.
 func MarshalDescriptorSetJSON(set *FileDescriptorSet) ([]byte, error) {
 	if set == nil {
-		return nil, fmt.Errorf("nil FileDescriptorSet")
+		return nil, i18n.Errorf("nil FileDescriptorSet", "FileDescriptorSet 为空")
 	}
 	if set.FormatVersion == "" {
 		set.FormatVersion = DescriptorSetFormatVersion
@@ -289,7 +290,7 @@ func MarshalDescriptorSetJSON(set *FileDescriptorSet) ([]byte, error) {
 func UnmarshalDescriptorSetJSON(data []byte) (*FileDescriptorSet, error) {
 	var set FileDescriptorSet
 	if err := json.Unmarshal(data, &set); err != nil {
-		return nil, fmt.Errorf("decode FileDescriptorSet: %w", err)
+		return nil, i18n.Errorf("decode FileDescriptorSet: %w", "解码 FileDescriptorSet 失败: %w", err)
 	}
 	return &set, nil
 }
@@ -307,7 +308,7 @@ func WriteDescriptorSetFile(filePath string, set *FileDescriptorSet) error {
 func ReadDescriptorSetFile(filePath string) (*FileDescriptorSet, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return nil, fmt.Errorf("read descriptor set %q: %w", filePath, err)
+		return nil, i18n.Errorf("read descriptor set %q: %w", "读取描述符集 %q 失败: %w", filePath, err)
 	}
 	return UnmarshalDescriptorSetJSON(data)
 }
@@ -364,16 +365,16 @@ func (im *Importer) Import(fileNames ...string) (*DescriptorPool, []*FileDescrip
 	loadFile = func(requestedPath, parentDir, parentFile string, includeLine, includeCol int, isPrimary bool) (*FileDescriptor, error) {
 		cleanReq := strings.Trim(strings.TrimSpace(requestedPath), "\"")
 		if cleanReq == "" {
-			im.addError(parentFile, includeLine, includeCol, "empty file path")
-			return nil, fmt.Errorf("empty file path")
+			im.addError(parentFile, includeLine, includeCol, i18n.Of(im.collector).Text("empty file path", "文件路径为空"))
+			return nil, fmt.Errorf(i18n.Of(im.collector).Text("empty file path", "文件路径为空"))
 		}
 
 		content, resolvedPath, virtualName, err := im.OpenSource(cleanReq, parentDir)
 		if err != nil {
 			if parentFile != "" {
-				im.addError(parentFile, includeLine, includeCol, fmt.Sprintf("cannot resolve #include %q: %v", cleanReq, err))
+				im.addError(parentFile, includeLine, includeCol, fmt.Sprintf(i18n.Of(im.collector).Text("cannot resolve #include %q: %v", "无法解析 #include %q: %v"), cleanReq, err))
 			} else {
-				im.addError(cleanReq, 0, 0, fmt.Sprintf("failed to read file %s: %v", cleanReq, err))
+				im.addError(cleanReq, 0, 0, fmt.Sprintf(i18n.Of(im.collector).Text("failed to read file %s: %v", "读取文件 %s 失败: %v"), cleanReq, err))
 			}
 			return nil, err
 		}
@@ -387,8 +388,8 @@ func (im *Importer) Import(fileNames ...string) (*DescriptorPool, []*FileDescrip
 		if idx, inStack := activeIndex[key]; inStack {
 			chain := append(append([]string(nil), activeStack[idx:]...), virtualName)
 			im.addError(parentFile, includeLine, includeCol,
-				fmt.Sprintf("circular #include detected: %s", strings.Join(chain, " -> ")))
-			return nil, fmt.Errorf("circular #include detected: %s", strings.Join(chain, " -> "))
+				fmt.Sprintf(i18n.Of(im.collector).Text("circular #include detected: %s", "检测到循环包含: %s"), strings.Join(chain, " -> ")))
+			return nil, i18n.Errorf("circular #include detected: %s", "检测到循环包含: %s", strings.Join(chain, " -> "))
 		}
 
 		// Already loaded earlier (diamond include or multiple CLI files)
@@ -414,7 +415,7 @@ func (im *Importer) Import(fileNames ...string) (*DescriptorPool, []*FileDescrip
 			if parseErr != nil {
 				return nil, parseErr
 			}
-			return nil, fmt.Errorf("failed to parse %s", virtualName)
+			return nil, i18n.Errorf("failed to parse %s", "解析 %s 失败", virtualName)
 		}
 
 		fd := &FileDescriptor{
@@ -444,7 +445,7 @@ func (im *Importer) Import(fileNames ...string) (*DescriptorPool, []*FileDescrip
 				sibling := filepath.Join(curDir, incPath)
 				if sibling != depFD.DiskPath {
 					if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
-						im.wrapCollector().AddWarning(virtualName, line, col, fmt.Sprintf("include %q resolves to %s, shadowing %s", incPath, depFD.DiskPath, sibling))
+						im.wrapCollector().AddWarning(virtualName, line, col, fmt.Sprintf(i18n.Of(im.collector).Text("include %q resolves to %s, shadowing %s", "包含文件 %q 解析为 %s，遮蔽了 %s"), incPath, depFD.DiskPath, sibling))
 					}
 				}
 			}
@@ -526,17 +527,17 @@ func LoadFromDescriptorSet(set *FileDescriptorSet, collector parser.ErrorCollect
 
 	pool := NewDescriptorPool()
 	if set == nil {
-		return pool, nil, fmt.Errorf("nil FileDescriptorSet")
+		return pool, nil, i18n.Errorf("nil FileDescriptorSet", "FileDescriptorSet 为空")
 	}
 
 	byName := make(map[string]*FileDescriptor, len(set.Files))
 	var fds []*FileDescriptor
 	for _, fdata := range set.Files {
 		if fdata == nil || fdata.Name == "" {
-			return pool, nil, fmt.Errorf("invalid descriptor name")
+			return pool, nil, i18n.Errorf("invalid descriptor name", "无效的描述符名称")
 		}
 		if byName[fdata.Name] != nil {
-			return pool, nil, fmt.Errorf("duplicate descriptor name %q", fdata.Name)
+			return pool, nil, i18n.Errorf("duplicate descriptor name %q", "重复的描述符名称 %q", fdata.Name)
 		}
 		doc := DescriptorDataToDocument(fdata)
 		fd := &FileDescriptor{
@@ -559,8 +560,8 @@ func LoadFromDescriptorSet(set *FileDescriptorSet, collector parser.ErrorCollect
 		}
 		if visited[fd] == 1 {
 			chain := append(append([]string(nil), stack...), fd.Name)
-			wrap.AddError(fd.Name, 0, 0, fmt.Sprintf("circular dependency in FileDescriptorSet: %s", strings.Join(chain, " -> ")))
-			return fmt.Errorf("circular dependency in FileDescriptorSet: %s", strings.Join(chain, " -> "))
+			wrap.AddError(fd.Name, 0, 0, fmt.Sprintf(i18n.Of(wrap).Text("circular dependency in FileDescriptorSet: %s", "FileDescriptorSet 中存在循环依赖: %s"), strings.Join(chain, " -> ")))
+			return i18n.Errorf("circular dependency in FileDescriptorSet: %s", "FileDescriptorSet 存在循环依赖: %s", strings.Join(chain, " -> "))
 		}
 		visited[fd] = 1
 		seenTrans := make(map[*FileDescriptor]bool)
@@ -568,10 +569,10 @@ func LoadFromDescriptorSet(set *FileDescriptorSet, collector parser.ErrorCollect
 		for _, depName := range fd.Document.Includes {
 			dep, err := descriptorByName(byName, depName)
 			if err != nil {
-				return fmt.Errorf("ambiguous dependency %q in %s; specify the full virtual path", depName, fd.Name)
+				return i18n.Errorf("ambiguous dependency %q in %s; specify the full virtual path", "依赖 %q 在 %s 中存在歧义，请指定完整虚拟路径", depName, fd.Name)
 			}
 			if dep == nil {
-				return fmt.Errorf("missing dependency %q in %s; supply the dependency or export with --include_imports", depName, fd.Name)
+				return i18n.Errorf("missing dependency %q in %s; supply the dependency or export with --include_imports", "缺少依赖 %q（%s），请提供依赖或导出时使用 --include_imports", depName, fd.Name)
 			}
 			if err := visit(dep, append(stack, fd.Name)); err != nil {
 				return err
@@ -769,6 +770,8 @@ type teeCollector struct {
 	primary parser.ErrorCollector
 	mirror  *parser.ListErrorCollector
 }
+
+func (t *teeCollector) Language() i18n.Language { return i18n.Of(t.primary) }
 
 func (t *teeCollector) AddError(file string, line, col int, msg string) {
 	if t.primary != nil {
@@ -1198,7 +1201,7 @@ func (p *DescriptorPool) uniqueNames() error {
 			if counts[fd.Name] > 1 {
 				parts := strings.Split(filepath.ToSlash(filepath.Clean(fd.DiskPath)), "/")
 				if len(parts) < depth || parts[len(parts)-depth] == "" {
-					return fmt.Errorf("ambiguous descriptor %q; specify distinct -I mappings", fd.Name)
+					return i18n.Errorf("ambiguous descriptor %q; specify distinct -I mappings", "描述符 %q 存在歧义，请指定不同的 -I 映射", fd.Name)
 				}
 				fd.Name = strings.Join(parts[len(parts)-depth:], "/")
 			}
@@ -1225,7 +1228,7 @@ func descriptorByName(files map[string]*FileDescriptor, name string) (*FileDescr
 			continue
 		}
 		if found != nil {
-			return nil, fmt.Errorf("ambiguous name %q", name)
+			return nil, i18n.Errorf("ambiguous name %q", "名称 %q 存在歧义", name)
 		}
 		found = fd
 	}

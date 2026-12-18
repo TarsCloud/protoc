@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
@@ -70,7 +71,7 @@ type expansion struct {
 func (e *expansion) describe(t ast.Type, copies int) (sample, error) {
 	e.remaining -= copies
 	if e.remaining < 0 {
-		return sample{}, fmt.Errorf("test case exceeds expansion limit")
+		return sample{}, i18n.Errorf("test case exceeds expansion limit", "测试用例超出展开限制")
 	}
 	switch t := t.(type) {
 	case nil:
@@ -111,10 +112,10 @@ func (e *expansion) describe(t ast.Type, copies int) (sample, error) {
 		}
 		st := t.ResolvedStruct
 		if st == nil {
-			return sample{}, fmt.Errorf("unresolved type %s", t.Name)
+			return sample{}, i18n.Errorf("unresolved type %s", "无法解析类型 %s", t.Name)
 		}
 		if e.active[st] {
-			return sample{}, fmt.Errorf("recursive test case type %s", st.SID)
+			return sample{}, i18n.Errorf("recursive test case type %s", "测试用例包含递归类型 %s", st.SID)
 		}
 		e.active[st] = true
 		defer delete(e.active, st)
@@ -146,7 +147,7 @@ func (e *expansion) describe(t ast.Type, copies int) (sample, error) {
 		}
 		return sample{"struct<" + strings.Join(signatures, ",") + ">", "<" + strings.Join(values, ",") + ">", "struct", example, desc}, nil
 	}
-	return sample{}, fmt.Errorf("unsupported test case type %T", t)
+	return sample{}, i18n.Errorf("unsupported test case type %T", "不支持的测试用例类型 %T", t)
 }
 
 func encode(v any) []byte {

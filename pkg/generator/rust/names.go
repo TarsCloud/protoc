@@ -1,10 +1,10 @@
 package rust
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
@@ -17,7 +17,7 @@ func rustName(name string) string { return escapeRustIdent(toSnakeCase(name)) }
 func (s rustScope) add(name, scope string) error {
 	key := rustName(name)
 	if previous, ok := s[key]; ok && previous != name {
-		return fmt.Errorf("conflicting outputs in Rust %s: %q and %q both map to %q", scope, previous, name, key)
+		return i18n.Errorf("conflicting outputs in Rust %s: %q and %q both map to %q", "Rust %s 输出冲突，%q 和 %q 都映射到 %q", scope, previous, name, key)
 	}
 	s[key] = name
 	return nil

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -47,7 +48,7 @@ func Generate(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) (er
 		E:                enabled("E"),
 	}
 	if req.File == nil {
-		return fmt.Errorf("tars2go requires a linked file descriptor")
+		return i18n.Errorf("tars2go requires a linked file descriptor", "tars2go 需要已链接的文件描述符")
 	}
 	files := append([]*compiler.FileDescriptor{}, req.File.TransitiveDeps...)
 	files = append(files, req.File)

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -67,7 +68,7 @@ func NewCodeGenerator() compiler.CodeGenerator {
 			g.writeDefaults = !req.BoolOption("check-default", true)
 			if prefix := req.Option("header", ""); prefix != "" {
 				if strings.ContainsAny(prefix, "\"\r\n") {
-					return fmt.Errorf("invalid C++ header prefix %q", prefix)
+					return i18n.Errorf("invalid C++ header prefix %q", "无效的 C++ 头文件前缀 %q", prefix)
 				}
 				g.header = prefix + "/"
 			}

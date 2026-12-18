@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -98,12 +99,12 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 	}
 	longType := req.Option("long_type", "number")
 	if longType != "number" && longType != "string" {
-		return fmt.Errorf("long_type must be number or string")
+		return i18n.Errorf("long_type must be number or string", "long_type 必须是 number 或 string")
 	}
 	client, server := req.BoolOption("client", false), req.BoolOption("server", false)
 	ts, dts := req.BoolOption("ts", false), req.BoolOption("dts", false)
 	if client && server || ts && dts {
-		return fmt.Errorf("conflicting tars2node output modes")
+		return i18n.Errorf("conflicting tars2node output modes", "tars2node 输出模式冲突")
 	}
 	var resolved []*ast.Namespace
 	for _, ns := range req.Document.Namespaces {

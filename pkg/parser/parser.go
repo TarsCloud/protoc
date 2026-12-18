@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/lexer"
 )
@@ -155,7 +156,7 @@ func (p *Parser) Parse() (*ast.Document, error) {
 	if p.sourceTree != nil {
 		content, resolved, err := p.sourceTree.Open(p.fileName)
 		if err != nil {
-			p.addErrorAt(p.fileName, 0, 0, fmt.Sprintf("failed to read file %s: %v", p.fileName, err))
+			p.addErrorAt(p.fileName, 0, 0, fmt.Sprintf(i18n.Of(p.collector).Text("failed to read file %s: %v", "读取文件 %s 失败: %v"), p.fileName, err))
 			return nil, fmt.Errorf("failed to read file %s: %w", p.fileName, err)
 		}
 		if resolved != "" && p.fileName == "" {
@@ -170,7 +171,7 @@ func (p *Parser) Parse() (*ast.Document, error) {
 
 	content, err := os.ReadFile(p.fileName)
 	if err != nil {
-		p.addErrorAt(p.fileName, 0, 0, fmt.Sprintf("failed to read file %s: %v", p.fileName, err))
+		p.addErrorAt(p.fileName, 0, 0, fmt.Sprintf(i18n.Of(p.collector).Text("failed to read file %s: %v", "读取文件 %s 失败: %v"), p.fileName, err))
 		return nil, fmt.Errorf("failed to read file %s: %w", p.fileName, err)
 	}
 	return p.parseInternal(string(content))
@@ -212,6 +213,7 @@ func (p *Parser) parseInternal(input string) (*ast.Document, error) {
 	beforeErrCount := p.errorCount()
 
 	l := lexer.NewLexer(input)
+	l.SetLanguage(string(i18n.Of(p.collector)))
 	tokens, err := l.Tokenize()
 	if err != nil {
 		p.addErrorAt(p.fileName, 0, 0, err.Error())
@@ -267,7 +269,7 @@ func (p *Parser) parseTopLevel() error {
 	case lexer.TOKEN_EOF:
 		return nil
 	default:
-		return p.error("expected namespace, module, or #include, got %s", token)
+		return p.error(i18n.Of(p.collector).Text("expected namespace, module, or #include, got %s", "应为 namespace、module 或 #include，实际为 %s"), token)
 	}
 }
 
@@ -276,7 +278,7 @@ func (p *Parser) parseInclude() error {
 	p.advance() // consume #include
 
 	if !p.check(lexer.TOKEN_STRING_LITERAL) {
-		return p.error("expected string literal after #include")
+		return p.error(i18n.Of(p.collector).Text("expected string literal after #include", "#include 后缺少字符串字面量"))
 	}
 
 	pathTok := p.current()
@@ -298,7 +300,7 @@ func (p *Parser) parseInclude() error {
 
 	content, resolvedPath, err := p.loadIncludeFile(includePath)
 	if err != nil {
-		msg := fmt.Sprintf("cannot resolve #include %q: %v", includePath, err)
+		msg := fmt.Sprintf(i18n.Of(p.collector).Text("cannot resolve #include %q: %v", "无法解析 #include %q: %v"), includePath, err)
 		if p.strictIncludes {
 			p.addErrorAt(p.fileName, pathTok.Line, pathTok.Column, msg)
 		} else {
@@ -315,7 +317,7 @@ func (p *Parser) parseInclude() error {
 		if active == canonical {
 			chain := append(append([]string(nil), p.activeStack[idx:]...), canonical)
 			p.addErrorAt(p.fileName, pathTok.Line, pathTok.Column,
-				fmt.Sprintf("circular #include detected: %s", strings.Join(chain, " -> ")))
+				fmt.Sprintf(i18n.Of(p.collector).Text("circular #include detected: %s", "检测到循环包含: %s"), strings.Join(chain, " -> ")))
 			return nil
 		}
 	}
@@ -493,14 +495,14 @@ func (p *Parser) parseNamespace() error {
 	p.advance() // consume 'namespace' or 'module'
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
-		return p.error("expected namespace name")
+		return p.error(i18n.Of(p.collector).Text("expected namespace name", "缺少命名空间名称"))
 	}
 
 	name := p.current().Value
 	p.advance()
 
 	if !p.consume(lexer.TOKEN_LBRACE) {
-		return p.error("expected '{' after namespace name")
+		return p.error(i18n.Of(p.collector).Text("expected '{' after namespace name", "命名空间名称后缺少 '{'"))
 	}
 
 	ns := &ast.Namespace{
@@ -520,7 +522,7 @@ func (p *Parser) parseNamespace() error {
 	if !p.consume(lexer.TOKEN_RBRACE) {
 		p.currentNs = nil
 		p.document.Namespaces = append(p.document.Namespaces, ns)
-		return p.error("expected '}' at end of namespace")
+		return p.error(i18n.Of(p.collector).Text("expected '}' at end of namespace", "命名空间末尾缺少 '}'"))
 	}
 
 	// Optional semicolon after namespace
@@ -556,7 +558,7 @@ func (p *Parser) parseNamespaceContent() error {
 		p.advance()
 		return nil
 	default:
-		return p.error("unexpected token in namespace: %s", token)
+		return p.error(i18n.Of(p.collector).Text("unexpected token in namespace: %s", "命名空间中出现意外的标记: %s"), token)
 	}
 }
 
@@ -565,14 +567,14 @@ func (p *Parser) parseStruct() error {
 	p.advance() // consume 'struct'
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
-		return p.error("expected struct name")
+		return p.error(i18n.Of(p.collector).Text("expected struct name", "缺少结构体名称"))
 	}
 
 	name := p.current().Value
 	p.advance()
 
 	if !p.consume(lexer.TOKEN_LBRACE) {
-		return p.error("expected '{' after struct name")
+		return p.error(i18n.Of(p.collector).Text("expected '{' after struct name", "结构体名称后缺少 '{'"))
 	}
 
 	s := &ast.Struct{
@@ -595,7 +597,7 @@ func (p *Parser) parseStruct() error {
 
 	endTok := p.current()
 	if !p.consume(lexer.TOKEN_RBRACE) {
-		return p.error("expected '}' at end of struct")
+		return p.error(i18n.Of(p.collector).Text("expected '}' at end of struct", "结构体末尾缺少 '}'"))
 	}
 
 	if p.check(lexer.TOKEN_SEMICOLON) {
@@ -620,13 +622,13 @@ func (p *Parser) parseField() (*ast.Field, error) {
 		return nil, nil
 	}
 	if !p.check(lexer.TOKEN_INTEGER) {
-		return nil, p.error("expected field tag number")
+		return nil, p.error(i18n.Of(p.collector).Text("expected field tag number", "缺少字段标签编号"))
 	}
 
 	startTok := p.current()
 	tag, err := strconv.Atoi(startTok.Value)
 	if err != nil {
-		return nil, p.error("invalid tag number: %s", startTok.Value)
+		return nil, p.error(i18n.Of(p.collector).Text("invalid tag number: %s", "无效的标签编号: %s"), startTok.Value)
 	}
 	p.advance()
 
@@ -639,7 +641,7 @@ func (p *Parser) parseField() (*ast.Field, error) {
 		p.advance()
 		isRequired = false
 	} else {
-		return nil, p.error("expected 'require' or 'optional'")
+		return nil, p.error(i18n.Of(p.collector).Text("expected 'require' or 'optional'", "应为 'require' 或 'optional'"))
 	}
 
 	// Type
@@ -650,7 +652,7 @@ func (p *Parser) parseField() (*ast.Field, error) {
 
 	// Name
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
-		return nil, p.error("expected field name")
+		return nil, p.error(i18n.Of(p.collector).Text("expected field name", "缺少字段名称"))
 	}
 	name := p.current().Value
 	p.advance()
@@ -659,12 +661,12 @@ func (p *Parser) parseField() (*ast.Field, error) {
 	if p.check(lexer.TOKEN_LBRACKET) {
 		p.advance()
 		if !p.check(lexer.TOKEN_INTEGER) {
-			return nil, p.error("expected array size")
+			return nil, p.error(i18n.Of(p.collector).Text("expected array size", "缺少数组长度"))
 		}
 		size, _ := strconv.Atoi(p.current().Value)
 		p.advance()
 		if !p.consume(lexer.TOKEN_RBRACKET) {
-			return nil, p.error("expected ']'")
+			return nil, p.error(i18n.Of(p.collector).Text("expected ']'", "缺少 ']'"))
 		}
 		fieldType = &ast.VectorType{
 			ElementType: fieldType,
@@ -694,7 +696,7 @@ func (p *Parser) parseField() (*ast.Field, error) {
 
 	endTok := p.current()
 	if !p.consume(lexer.TOKEN_SEMICOLON) {
-		return nil, p.error("expected ';' after field")
+		return nil, p.error(i18n.Of(p.collector).Text("expected ';' after field", "字段后缺少 ';'"))
 	}
 
 	field.Span = p.spanBetween(startTok, endTok)
@@ -757,7 +759,7 @@ func (p *Parser) parseType() (ast.Type, error) {
 	case lexer.TOKEN_IDENTIFIER:
 		return p.parseCustomType()
 	default:
-		return nil, p.error("expected type, got %s", token)
+		return nil, p.error(i18n.Of(p.collector).Text("expected type, got %s", "应为类型，实际为 %s"), token)
 	}
 }
 
@@ -765,7 +767,7 @@ func (p *Parser) parseVectorType() (ast.Type, error) {
 	p.advance() // consume 'vector'
 
 	if !p.consume(lexer.TOKEN_LANGLE) {
-		return nil, p.error("expected '<' after vector")
+		return nil, p.error(i18n.Of(p.collector).Text("expected '<' after vector", "vector 后缺少 '<'"))
 	}
 
 	elemType, err := p.parseType()
@@ -774,7 +776,7 @@ func (p *Parser) parseVectorType() (ast.Type, error) {
 	}
 
 	if !p.consume(lexer.TOKEN_RANGLE) {
-		return nil, p.error("expected '>' after vector element type")
+		return nil, p.error(i18n.Of(p.collector).Text("expected '>' after vector element type", "vector 元素类型后缺少 '>'"))
 	}
 
 	return &ast.VectorType{ElementType: elemType}, nil
@@ -784,7 +786,7 @@ func (p *Parser) parseMapType() (ast.Type, error) {
 	p.advance() // consume 'map'
 
 	if !p.consume(lexer.TOKEN_LANGLE) {
-		return nil, p.error("expected '<' after map")
+		return nil, p.error(i18n.Of(p.collector).Text("expected '<' after map", "map 后缺少 '<'"))
 	}
 
 	keyType, err := p.parseType()
@@ -793,7 +795,7 @@ func (p *Parser) parseMapType() (ast.Type, error) {
 	}
 
 	if !p.consume(lexer.TOKEN_COMMA) {
-		return nil, p.error("expected ',' in map type")
+		return nil, p.error(i18n.Of(p.collector).Text("expected ',' in map type", "map 类型中缺少 ','"))
 	}
 
 	valueType, err := p.parseType()
@@ -802,7 +804,7 @@ func (p *Parser) parseMapType() (ast.Type, error) {
 	}
 
 	if !p.consume(lexer.TOKEN_RANGLE) {
-		return nil, p.error("expected '>' after map value type")
+		return nil, p.error(i18n.Of(p.collector).Text("expected '>' after map value type", "map 值类型后缺少 '>'"))
 	}
 
 	return &ast.MapType{KeyType: keyType, ValueType: valueType}, nil
@@ -818,7 +820,7 @@ func (p *Parser) parseCustomType() (ast.Type, error) {
 	for p.check(lexer.TOKEN_SCOPE) {
 		p.advance()
 		if !p.check(lexer.TOKEN_IDENTIFIER) {
-			return nil, p.error("expected identifier after '::'")
+			return nil, p.error(i18n.Of(p.collector).Text("expected identifier after '::'", "'::' 后缺少标识符"))
 		}
 		endTok = p.current()
 		parts = append(parts, endTok.Value)
@@ -845,14 +847,14 @@ func (p *Parser) parseEnum() error {
 	p.advance() // consume 'enum'
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
-		return p.error("expected enum name")
+		return p.error(i18n.Of(p.collector).Text("expected enum name", "缺少枚举名称"))
 	}
 
 	name := p.current().Value
 	p.advance()
 
 	if !p.consume(lexer.TOKEN_LBRACE) {
-		return p.error("expected '{' after enum name")
+		return p.error(i18n.Of(p.collector).Text("expected '{' after enum name", "枚举名称后缺少 '{'"))
 	}
 
 	e := &ast.Enum{
@@ -887,7 +889,7 @@ func (p *Parser) parseEnum() error {
 				memberEnd = p.current()
 				val, err := strconv.ParseInt(memberEnd.Value, 0, 64)
 				if err != nil {
-					return p.error("invalid enum integer %q", memberEnd.Value)
+					return p.error(i18n.Of(p.collector).Text("invalid enum integer %q", "无效的枚举整数 %q"), memberEnd.Value)
 				}
 				p.advance()
 				member.HasValue = true
@@ -908,10 +910,10 @@ func (p *Parser) parseEnum() error {
 					}
 				}
 				if !found {
-					return p.error("unknown enum member reference: %s", refName)
+					return p.error(i18n.Of(p.collector).Text("unknown enum member reference: %s", "引用了未知的枚举成员: %s"), refName)
 				}
 			} else {
-				return p.error("expected integer value or enum member for enum value")
+				return p.error(i18n.Of(p.collector).Text("expected integer value or enum member for enum value", "枚举值应为整数或枚举成员"))
 			}
 		} else {
 			member.HasValue = true
@@ -944,7 +946,7 @@ func (p *Parser) parseEnum() error {
 
 	endTok := p.current()
 	if !p.consume(lexer.TOKEN_RBRACE) {
-		return p.error("expected '}' at end of enum")
+		return p.error(i18n.Of(p.collector).Text("expected '}' at end of enum", "枚举末尾缺少 '}'"))
 	}
 
 	if p.check(lexer.TOKEN_SEMICOLON) {
@@ -972,13 +974,13 @@ func (p *Parser) parseConst() error {
 	}
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
-		return p.error("expected const name")
+		return p.error(i18n.Of(p.collector).Text("expected const name", "缺少常量名称"))
 	}
 	name := p.current().Value
 	p.advance()
 
 	if !p.consume(lexer.TOKEN_EQUALS) {
-		return p.error("expected '=' after const name")
+		return p.error(i18n.Of(p.collector).Text("expected '=' after const name", "常量名称后缺少 '='"))
 	}
 
 	value, err := p.parseConstValue()
@@ -988,7 +990,7 @@ func (p *Parser) parseConst() error {
 
 	endTok := p.current()
 	if !p.consume(lexer.TOKEN_SEMICOLON) {
-		return p.error("expected ';' after const")
+		return p.error(i18n.Of(p.collector).Text("expected ';' after const", "常量声明后缺少 ';'"))
 	}
 
 	c := &ast.Const{
@@ -1016,7 +1018,7 @@ func (p *Parser) parseConstValue() (string, error) {
 		if token.Type == lexer.TOKEN_INTEGER && len(digits) > 1 && digits[0] == '0' && digits[1] != 'x' && digits[1] != 'X' {
 			n, err := strconv.ParseInt(token.Value, 0, 64)
 			if err != nil {
-				return "", p.error("invalid octal integer %q", token.Value)
+				return "", p.error(i18n.Of(p.collector).Text("invalid octal integer %q", "无效的八进制整数 %q"), token.Value)
 			}
 			p.advance()
 			return strconv.FormatInt(n, 10), nil
@@ -1046,7 +1048,7 @@ func (p *Parser) parseConstValue() (string, error) {
 		}
 		return strings.Join(parts, "::"), nil
 	default:
-		return "", p.error("expected constant value")
+		return "", p.error(i18n.Of(p.collector).Text("expected constant value", "缺少常量值"))
 	}
 }
 
@@ -1055,14 +1057,14 @@ func (p *Parser) parseInterface() error {
 	p.advance() // consume 'interface'
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
-		return p.error("expected interface name")
+		return p.error(i18n.Of(p.collector).Text("expected interface name", "缺少接口名称"))
 	}
 
 	name := p.current().Value
 	p.advance()
 
 	if !p.consume(lexer.TOKEN_LBRACE) {
-		return p.error("expected '{' after interface name")
+		return p.error(i18n.Of(p.collector).Text("expected '{' after interface name", "接口名称后缺少 '{'"))
 	}
 
 	iface := &ast.Interface{
@@ -1084,7 +1086,7 @@ func (p *Parser) parseInterface() error {
 
 	endTok := p.current()
 	if !p.consume(lexer.TOKEN_RBRACE) {
-		return p.error("expected '}' at end of interface")
+		return p.error(i18n.Of(p.collector).Text("expected '}' at end of interface", "接口末尾缺少 '}'"))
 	}
 
 	if p.check(lexer.TOKEN_SEMICOLON) {
@@ -1116,13 +1118,13 @@ func (p *Parser) parseOperation() (*ast.Operation, error) {
 
 	// Operation name
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
-		return nil, p.error("expected operation name")
+		return nil, p.error(i18n.Of(p.collector).Text("expected operation name", "缺少方法名称"))
 	}
 	name := p.current().Value
 	p.advance()
 
 	if !p.consume(lexer.TOKEN_LPAREN) {
-		return nil, p.error("expected '(' after operation name")
+		return nil, p.error(i18n.Of(p.collector).Text("expected '(' after operation name", "方法名称后缺少 '('"))
 	}
 
 	op := &ast.Operation{
@@ -1146,12 +1148,12 @@ func (p *Parser) parseOperation() (*ast.Operation, error) {
 	}
 
 	if !p.consume(lexer.TOKEN_RPAREN) {
-		return nil, p.error("expected ')' after parameters")
+		return nil, p.error(i18n.Of(p.collector).Text("expected ')' after parameters", "参数后缺少 ')'"))
 	}
 
 	endTok := p.current()
 	if !p.consume(lexer.TOKEN_SEMICOLON) {
-		return nil, p.error("expected ';' after operation")
+		return nil, p.error(i18n.Of(p.collector).Text("expected ';' after operation", "方法后缺少 ';'"))
 	}
 
 	op.Span = p.spanBetween(startTok, endTok)
@@ -1179,7 +1181,7 @@ func (p *Parser) parseParam() (*ast.ParamDecl, error) {
 	}
 
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
-		return nil, p.error("expected parameter name")
+		return nil, p.error(i18n.Of(p.collector).Text("expected parameter name", "缺少参数名称"))
 	}
 	nameTok := p.current()
 	name := nameTok.Value
@@ -1201,12 +1203,12 @@ func (p *Parser) parseKey() error {
 	p.advance() // consume 'key'
 
 	if !p.consume(lexer.TOKEN_LBRACKET) {
-		return p.error("expected '[' after key")
+		return p.error(i18n.Of(p.collector).Text("expected '[' after key", "key 后缺少 '['"))
 	}
 
 	// struct name
 	if !p.check(lexer.TOKEN_IDENTIFIER) {
-		return p.error("expected struct name in key")
+		return p.error(i18n.Of(p.collector).Text("expected struct name in key", "key 中缺少结构体名称"))
 	}
 	structName := p.current().Value
 	p.advance()
@@ -1221,14 +1223,14 @@ func (p *Parser) parseKey() error {
 	}
 
 	if !p.consume(lexer.TOKEN_COMMA) {
-		return p.error("expected ',' after struct name in key")
+		return p.error(i18n.Of(p.collector).Text("expected ',' after struct name in key", "key 中结构体名称后缺少 ','"))
 	}
 
 	// Key fields
 	var keys []string
 	for !p.check(lexer.TOKEN_RBRACKET) && !p.isAtEnd() {
 		if !p.check(lexer.TOKEN_IDENTIFIER) {
-			return p.error("expected field name in key")
+			return p.error(i18n.Of(p.collector).Text("expected field name in key", "key 中缺少字段名称"))
 		}
 		keys = append(keys, p.current().Value)
 		p.advance()
@@ -1241,7 +1243,7 @@ func (p *Parser) parseKey() error {
 
 	endTok := p.current()
 	if !p.consume(lexer.TOKEN_RBRACKET) {
-		return p.error("expected ']' at end of key")
+		return p.error(i18n.Of(p.collector).Text("expected ']' at end of key", "key 末尾缺少 ']'"))
 	}
 
 	if p.check(lexer.TOKEN_SEMICOLON) {

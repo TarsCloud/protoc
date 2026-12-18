@@ -3,14 +3,14 @@ import hashlib
 import platform
 import re
 
-from checks.core import require
+from checks.core import has_version, require
 
 
 def verify_lock(text, data, binary, info):
     match = re.search(r"均锁定 `([^`]+)`，其编译器提交为 `([a-f0-9]{7,40})`", text)
     require(match and match[1] == data["version"] and data["commit"].startswith(match[2]),
             "SDK version or commit differs from versions.md")
-    require(re.search(r"^版本: " + re.escape(data["version"]) + "$", info, re.M)
+    require(has_version(info, data["version"])
             and "(" + data["commit"] + ")" in info, "Wrong compiler build")
     arch = platform.machine().lower()
     arch = {"x86_64": "amd64", "armv7l": "armv7", "armv8l": "armv7"}.get(arch, arch)

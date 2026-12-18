@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 	"github.com/TarsCloud/protoc/pkg/generator/golang/internal/classic"
@@ -390,7 +391,7 @@ func (g *Generator) renderNamespace(doc *ast.Document, ns *ast.Namespace, baseNa
 	src := []byte(sb.String())
 	formatted, err := format.Source(src)
 	if err != nil {
-		return "", nil, fmt.Errorf("go/format generated code for %s: %w\n--- source ---\n%s", baseName, err, string(src))
+		return "", nil, i18n.Errorf("go/format generated code for %s: %w\n--- source ---\n%s", "使用 go/format 格式化 %s 的生成代码失败: %w\\n--- 源码 ---\\n%s", baseName, err, string(src))
 	}
 
 	relPath := strings.ToLower(ns.Name) + "/" + baseName + ".go"
@@ -1271,7 +1272,7 @@ func checkGoFilename(name string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("Go build may ignore %s.go: rename %s and update includes", stem, name)
+	return i18n.Errorf("Go build may ignore %s.go: rename %s and update includes", "Go 构建可能忽略 %s.go，请重命名 %s 并更新包含路径", stem, name)
 }
 
 // Acyclic includes can still induce a package cycle when files reopen a
@@ -1298,10 +1299,10 @@ func checkPackageCycles(inputs []*compiler.FileDescriptor) error {
 		for _, ns := range file.Document.Namespaces {
 			pkg := strings.ToLower(ns.Name)
 			if pkg == "main" || pkg == "_" || token.Lookup(pkg).IsKeyword() {
-				return fmt.Errorf("Go module %q maps to unusable package %q: rename the IDL module", ns.Name, pkg)
+				return i18n.Errorf("Go module %q maps to unusable package %q: rename the IDL module", "Go 模块 %q 映射到了不可用的包 %q，请重命名 IDL 模块", ns.Name, pkg)
 			}
 			if prior, ok := modules[pkg]; ok && prior != ns.Name {
-				return fmt.Errorf("Go package %q conflicts: modules %s and %s differ only in case", pkg, prior, ns.Name)
+				return i18n.Errorf("Go package %q conflicts: modules %s and %s differ only in case", "Go 包 %q 冲突，模块 %s 和 %s 仅大小写不同", pkg, prior, ns.Name)
 			}
 			modules[pkg] = ns.Name
 			edges[pkg] = append(edges[pkg], g.collectExternalNamespaces(ns)...)
@@ -1316,7 +1317,7 @@ func checkPackageCycles(inputs []*compiler.FileDescriptor) error {
 			return nil
 		}
 		if i, ok := active[pkg]; ok {
-			return fmt.Errorf("Go package import cycle: %s; move shared types to a separate module", strings.Join(append(chain[i:], pkg), " -> "))
+			return i18n.Errorf("Go package import cycle: %s; move shared types to a separate module", "Go 包循环导入: %s，请将共享类型移到独立模块", strings.Join(append(chain[i:], pkg), " -> "))
 		}
 		active[pkg] = len(chain)
 		chain = append(chain, pkg)

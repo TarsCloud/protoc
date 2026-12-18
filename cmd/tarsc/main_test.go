@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 func TestTarscCLIAllBuiltinLanguagesEndToEnd(t *testing.T) {
@@ -108,7 +110,7 @@ func TestTarscCLIListLangsIncludesAllTwelve(t *testing.T) {
 	cli.SetStdout(&stdout)
 	cli.SetStderr(&stderr)
 
-	if code := cli.Run([]string{"--no-color", "--list-langs"}); code != 0 {
+	if code := cli.Run([]string{"--lang=zh", "--no-color", "--list-langs"}); code != 0 {
 		t.Fatalf("--list-langs failed (code=%d): stderr=%s", code, stderr.String())
 	}
 
@@ -308,6 +310,7 @@ func TestTarscCLIKotlinOptionsAndAlias(t *testing.T) {
 	})
 
 	t.Run("invalid kotlin_opt returns error", func(t *testing.T) {
+		t.Setenv("TARSC_LANG", "en")
 		outDir := filepath.Join(tmpDir, "bad_opt")
 		cli := NewCLI()
 		var stdout, stderr bytes.Buffer
@@ -423,6 +426,7 @@ func TestTarscCLIKotlinInteropIDL(t *testing.T) {
 }
 
 func TestTarscCLISemaUnsignedNegativeDefaultWording(t *testing.T) {
+	t.Setenv("TARSC_LANG", "en")
 	tmpDir := t.TempDir()
 	badPath := filepath.Join(tmpDir, "bad_unsigned.tars")
 	if err := os.WriteFile(badPath, []byte(`module BadNs {
@@ -468,9 +472,9 @@ func TestToolVersionBanners(t *testing.T) {
 			t.Errorf("%s --version: %q", name, got.String())
 		}
 	}
-	for name, run := range map[string]func([]string, io.Writer) error{"tars2case": generateCases, "tarsmerge": merge} {
+	for name, run := range map[string]func([]string, io.Writer, i18n.Language) error{"tars2case": generateCases, "tarsmerge": merge} {
 		var got bytes.Buffer
-		if err := run([]string{"--version"}, &got); err != nil || got.String() != want.String() {
+		if err := run([]string{"--version"}, &got, i18n.Detect()); err != nil || got.String() != want.String() {
 			t.Errorf("%s --version: %q, %v", name, got.String(), err)
 		}
 	}

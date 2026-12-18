@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 
 from checks.commands import blocks
-from checks.core import GUIDE, PROTOC, bash, execute, require
+from checks.core import GUIDE, PROTOC, bash, execute, has_version, require
 
 
 def distribution(cwd, binary, current):
@@ -72,7 +72,7 @@ def distribution(cwd, binary, current):
                 and (work / phase / "Hello.h").is_file(), f"Wrong compiler during {phase}")
     original = (work / "installed.version").read_text()
     selected = (work / "selected.version").read_text()
-    require("版本: 1.0.0" in selected and selected != original
+    require(has_version(selected, "1.0.0") and selected != original
             and (work / "restored.version").read_text() == original, "Incorrect managed --version")
     log = (work / "command.log").read_text()
     require("no previous version" in log and "version not installed" in log

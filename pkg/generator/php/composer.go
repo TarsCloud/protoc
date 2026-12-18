@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -21,10 +22,10 @@ type binding struct {
 
 func composer(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
 	if req.File == nil {
-		return fmt.Errorf("Composer generation requires linked IDL files")
+		return i18n.Errorf("Composer generation requires linked IDL files", "生成 Composer 配置需要已链接的 IDL 文件")
 	}
 	if v := req.Option("withServant", "false"); v != "true" && v != "false" {
-		return fmt.Errorf("invalid withServant value %q", v)
+		return i18n.Errorf("invalid withServant value %q", "无效的 withServant 值 %q", v)
 	}
 	parts := []string{req.Options["appName"], req.Options["serverName"], req.Options["objName"]}
 	prefix := req.Options["namespacePrefix"]
@@ -34,7 +35,7 @@ func composer(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) err
 	}
 	for _, id := range append(parts, strings.Split(ns, "\\")...) {
 		if !identifier.MatchString(id) {
-			return fmt.Errorf("invalid PHP namespace component %q", id)
+			return i18n.Errorf("invalid PHP namespace component %q", "无效的 PHP 命名空间组成部分 %q", id)
 		}
 	}
 	b := binding{ns: ns, dir: strings.Join(parts, "/"), servant: strings.Join(parts, "."), server: req.BoolOption("withServant", false)}

@@ -16,7 +16,6 @@
 package compiler
 
 import (
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
@@ -164,7 +164,7 @@ func WriteFileMap(ctx *GeneratorContext, files map[string][]byte) error {
 func RunDirGeneratorIntoContext(ctx *GeneratorContext, fn func(tmpDir string) error) error {
 	tmpDir, err := os.MkdirTemp("", "tarsc-gen-*")
 	if err != nil {
-		return fmt.Errorf("create staging dir: %w", err)
+		return i18n.Errorf("create staging dir: %w", "创建暂存目录失败: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
 
@@ -223,7 +223,7 @@ func (f *FuncGenerator) SupportedFeatures() uint64 {
 }
 func (f *FuncGenerator) Generate(req *GenerateRequest, ctx *GeneratorContext) error {
 	if f.GenerateFunc == nil {
-		return fmt.Errorf("generator %q has no GenerateFunc", f.LangName)
+		return i18n.Errorf("generator %q has no GenerateFunc", "生成器 %q 缺少 GenerateFunc", f.LangName)
 	}
 	return f.GenerateFunc(req, ctx)
 }
@@ -249,7 +249,7 @@ func (r *GenerateRequest) ResolveDefault(ns string, t ast.Type, raw string) (str
 	if ct, ok := t.(*ast.CustomType); ok && ct.ResolvedEnum != nil {
 		name := enumDefaultName(ct.ResolvedEnum, value)
 		if name == "" {
-			return "", fmt.Errorf("invalid default %q for %s", value, ct.ResolvedSID)
+			return "", i18n.Errorf("invalid default %q for %s", "默认值 %q 对 %s 无效", value, ct.ResolvedSID)
 		}
 		return name, nil
 	}
@@ -330,7 +330,7 @@ func quoteLiteral(t ast.Type, raw string) string {
 func (r *GenerateRequest) ValidateFileIdentifiers(language string) error {
 	check := func(stem string) error {
 		if !fileIdentifier.MatchString(stem) || language == "Python" && stem == "__init__" {
-			return fmt.Errorf("invalid %s IDL basename %q: use an identifier such as OrderTypes and update includes", language, stem)
+			return i18n.Errorf("invalid %s IDL basename %q: use an identifier such as OrderTypes and update includes", "%s IDL 文件名 %q 无效，请使用 OrderTypes 之类的标识符并更新包含路径", language, stem)
 		}
 		return nil
 	}

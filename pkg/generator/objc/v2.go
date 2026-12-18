@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -77,7 +78,7 @@ func (g v2Generator) typ(t ast.Type, refs map[string]bool) (v2Type, error) {
 			return v2Type{}, err
 		}
 		if len(k.descriptor) > 99 {
-			return v2Type{}, fmt.Errorf("TarsObjectV2 map key descriptor too long: %s", k.descriptor)
+			return v2Type{}, i18n.Errorf("TarsObjectV2 map key descriptor too long: %s", "TarsObjectV2 映射键描述符过长: %s", k.descriptor)
 		}
 		val, err := g.typ(v.ValueType, refs)
 		if err != nil {
@@ -85,7 +86,7 @@ func (g v2Generator) typ(t ast.Type, refs map[string]bool) (v2Type, error) {
 		}
 		return v2Type{"NSDictionary<" + k.boxed() + ", " + val.boxed() + ">*", fmt.Sprintf("M%02d%s%s", len(k.descriptor), k.descriptor, val.descriptor)}, nil
 	}
-	return v2Type{}, fmt.Errorf("unsupported Objective-C type %T", t)
+	return v2Type{}, i18n.Errorf("unsupported Objective-C type %T", "不支持的 Objective-C 类型 %T", t)
 }
 
 func (t v2Type) initial(f *ast.Field, value string) string {
@@ -226,7 +227,7 @@ var v2Prefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 func generateV2(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
 	g := v2Generator{req.Option("with-namespace", ""), req.BoolOption("nonamespace", false), req.BoolOption("arc", false)}
 	if g.prefix != "" && (!v2Prefix.MatchString(g.prefix) || g.noNamespace) {
-		return fmt.Errorf("invalid or conflicting Objective-C namespace %q", g.prefix)
+		return i18n.Errorf("invalid or conflicting Objective-C namespace %q", "Objective-C 命名空间 %q 无效或存在冲突", g.prefix)
 	}
 	emit := func(name, h, m string) error {
 		if err := ctx.WriteFile(name+".h", []byte(h)); err != nil {

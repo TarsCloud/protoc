@@ -80,6 +80,15 @@ Requires Go 1.21+.
     `--plugin=[name=]<path>`), streaming JSON `CodeGeneratorRequest` on stdin and reading
     JSON `CodeGeneratorResponse` (including `insertion_point` patches) from stdout.
 
+## CLI language (development branch)
+
+`tarsc`, `tars2*` and `tarsmerge` check `--lang=en|zh`, `TARSC_LANG`, `LC_ALL`, `LC_MESSAGES` and `LANG` in order. If unset, Windows uses the user interface language and macOS uses the first preferred language. Chinese locales such as `zh_CN.UTF-8` and `zh_TW` select Simplified Chinese. Other locales, including `C` and `POSIX`, select English. File encoding and generated content stay unchanged. Set `TARSC_LANG=en` in scripts that match English diagnostics.
+
+```sh
+tarsc --lang=zh --help
+tars2cpp --version --lang=en
+```
+
 ## Usage
 
 ```text

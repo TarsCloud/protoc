@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 type Asset struct {
@@ -46,37 +48,41 @@ func Exe(host string) string {
 func (l Lock) asset(host string) (Asset, error) {
 	a, ok := l.Platforms[host]
 	if !ok {
-		return a, fmt.Errorf("unsupported host: %s", host)
+		return a, i18n.Errorf("unsupported host: %s", "不支持的宿主机: %s", host)
 	}
 	known := false
 	for _, p := range Platforms {
 		known = known || p == host
 	}
 	if !known || !versionPattern.MatchString(l.Version) || a.File != "tarsc-v"+l.Version+"-"+host+".zip" || !shaPattern.MatchString(a.SHA) || !shaPattern.MatchString(a.BinarySHA) {
-		return a, fmt.Errorf("invalid asset in lock: %s", host)
+		return a, i18n.Errorf("invalid asset in lock: %s", "锁文件中的安装包无效: %s", host)
 	}
 	return a, nil
 }
 
 func Command(action string, args []string, version string) error {
+	return CommandIn(i18n.Detect(), action, args, version)
+}
+
+func CommandIn(lang i18n.Language, action string, args []string, version string) error {
 	switch action {
 	case "install", "uninstall", "resolve", "bundle":
 	default:
-		return manage(action, args, version)
+		return manageIn(lang, action, args, version)
 	}
 	requested := fsVersion(args)
 	if action == "install" && requested {
-		return manage(action, args, version)
+		return manageIn(lang, action, args, version)
 	}
-	fs := flag.NewFlagSet("tarsc "+action, flag.ContinueOnError)
-	lock := fs.String("lock", "", "trusted tarsc.lock (resolve and bundle default to ./tarsc.lock)")
-	assets := fs.String("assets", "", "offline ZIP directory")
-	prefix := fs.String("prefix", "", "installation or staging prefix (default ~/.local)")
+	fs := commandFlags(action, lang)
+	lock := fs.String("lock", "", lang.Text("trusted tarsc.lock (resolve and bundle default to ./tarsc.lock)", "可信的 tarsc.lock 文件（resolve 和 bundle 默认使用 ./tarsc.lock）"))
+	assets := fs.String("assets", "", lang.Text("offline ZIP directory", "离线 ZIP 目录"))
+	prefix := fs.String("prefix", "", lang.Text("installation or staging prefix (default ~/.local)", "安装或暂存目录前缀（默认 ~/.local）"))
 	var aliases []string
 	if action == "install" {
-		fs.Func("alias", "legacy command name, repeatable", func(name string) error {
+		fs.Func("alias", lang.Text("legacy command name, repeatable", "旧版命令名，可重复指定"), func(name string) error {
 			if !validAlias(name) {
-				return fmt.Errorf("unsupported alias %q", name)
+				return i18n.Errorf("unsupported alias %q", "不支持的别名 %q", name)
 			}
 			aliases = append(aliases, name)
 			return nil
@@ -89,10 +95,10 @@ func Command(action string, args []string, version string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+		return i18n.Errorf("unexpected argument %q", "多余的参数 %q", fs.Arg(0))
 	}
 	if *prefix == "" && (action == "install" || action == "uninstall") && len(aliases) == 0 && *lock == "" && *assets == "" {
-		return manage(action, nil, version)
+		return manageIn(lang, action, nil, version)
 	}
 	if *prefix == "" {
 		home, err := os.UserHomeDir()
@@ -160,4 +166,17 @@ func Command(action string, args []string, version string) error {
 	}
 	fmt.Println(filepath.Join(bin, Exe(Host())))
 	return nil
+}
+
+func commandFlags(action string, lang i18n.Language) *flag.FlagSet {
+	fs := flag.NewFlagSet("tarsc "+action, flag.ContinueOnError)
+	fs.Usage = func() {
+		suffix := ""
+		if action == "use" {
+			suffix = " VERSION[@SHA256]"
+		}
+		fmt.Fprintf(fs.Output(), "%s tarsc %s%s [--lang=en|zh]\n", lang.Text("Usage:", "用法:"), action, suffix)
+		fs.PrintDefaults()
+	}
+	return fs
 }

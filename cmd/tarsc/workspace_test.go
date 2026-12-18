@@ -38,7 +38,7 @@ func TestPrimaryBeforeIncludeMapping(t *testing.T) {
 	for _, kind := range []string{"descriptor_set", "manifest", "dependency"} {
 		projectRun(t, "output path conflict", "-I", "v1", "--cpp_out=other", "--"+kind+"_out=Types.tars", "Types.tars")
 	}
-	if err := merge([]string{"-I", "v1", "--out=Types.tars", "Types.tars"}, io.Discard); err == nil {
+	if err := merge([]string{"-I", "v1", "--out=Types.tars", "Types.tars"}, io.Discard, "en"); err == nil {
 		t.Fatal("merge accepted primary as output")
 	}
 	if projectRead(t, "Types.tars") != localTypes {
@@ -48,7 +48,7 @@ func TestPrimaryBeforeIncludeMapping(t *testing.T) {
 		t.Skip(err)
 	}
 	projectRun(t, "output path conflict", "--descriptor_set_out=alias", "Types.tars")
-	if err := merge([]string{"--out=alias", "Types.tars"}, io.Discard); err == nil {
+	if err := merge([]string{"--out=alias", "Types.tars"}, io.Discard, "en"); err == nil {
 		t.Fatal("merge followed output alias")
 	}
 }

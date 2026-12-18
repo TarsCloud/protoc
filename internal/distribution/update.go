@@ -4,11 +4,12 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 // Set at release time. Private keys are never needed by clients.
@@ -17,10 +18,10 @@ var ReleaseKey string
 func signedLock(version string) (Lock, []byte, error) {
 	var l Lock
 	if os.Getenv("TARSC_OFFLINE") == "1" {
-		return l, nil, errors.New("offline: updates disabled")
+		return l, nil, i18n.Errorf("offline: updates disabled", "离线模式下已禁用更新")
 	}
 	if version != "" && !versionPattern.MatchString(version) {
-		return l, nil, errors.New("invalid version")
+		return l, nil, i18n.Errorf("invalid version", "版本无效")
 	}
 	key := os.Getenv("TARSC_PUBLIC_KEY")
 	if key == "" {
@@ -28,7 +29,7 @@ func signedLock(version string) (Lock, []byte, error) {
 	}
 	pub, err := hex.DecodeString(key)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return l, nil, errors.New("configure a trusted Ed25519 TARSC_PUBLIC_KEY before updating")
+		return l, nil, i18n.Errorf("configure a trusted Ed25519 TARSC_PUBLIC_KEY before updating", "更新前请配置可信的 Ed25519 公钥 TARSC_PUBLIC_KEY")
 	}
 	if version == "" && os.Getenv("TARSC_MIRROR") == "" {
 		data, err := fetch(cnbRoot + "maven-metadata.xml")
@@ -49,13 +50,13 @@ func signedLock(version string) (Lock, []byte, error) {
 		return l, nil, err
 	}
 	if !ed25519.Verify(pub, raw, sig) {
-		return l, nil, errors.New("invalid tarsc.lock signature")
+		return l, nil, i18n.Errorf("invalid tarsc.lock signature", "tarsc.lock 签名无效")
 	}
 	if err = json.Unmarshal(raw, &l); err != nil {
 		return l, nil, err
 	}
 	if version != "" && version != l.Version || version == "" && strings.Contains(l.Version, "-") {
-		return l, nil, errors.New("unexpected release version")
+		return l, nil, i18n.Errorf("unexpected release version", "发布版本与请求不符")
 	}
 	_, err = l.asset(Host())
 	return l, raw, err
@@ -95,17 +96,17 @@ func update(action, requested, lock string, current selection, version string) (
 		if current.Version == l.Version && current.Digest == a.BinarySHA {
 			return current, nil
 		}
-		return next, errors.New("no newer stable release")
+		return next, i18n.Errorf("no newer stable release", "没有更新的稳定版")
 	}
 	if action == "update-lock" {
 		var old Lock
 		data, err := os.ReadFile(lock)
 		if err == nil {
 			if !regular(lock) || json.Unmarshal(data, &old) != nil || !versionPattern.MatchString(old.Version) {
-				return next, errors.New("invalid existing lock")
+				return next, i18n.Errorf("invalid existing lock", "现有锁文件无效")
 			}
 			if old.Version != l.Version && !newer(l.Version, old.Version) {
-				return next, errors.New("refusing lock downgrade")
+				return next, i18n.Errorf("refusing lock downgrade", "拒绝降级锁文件")
 			}
 		} else if !os.IsNotExist(err) {
 			return next, err

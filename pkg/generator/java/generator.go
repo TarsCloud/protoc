@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/internal/jvm"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
@@ -92,7 +93,7 @@ func (g *Generator) SetMode(mode string) error {
 	case ModeClient:
 		g.mode = ModeClient
 	default:
-		return fmt.Errorf("unsupported java mode %q (expected: all, servant, client)", mode)
+		return i18n.Errorf("unsupported java mode %q (expected: all, servant, client)", "不支持的 Java 模式 %q（可选 all、servant、client）", mode)
 	}
 	return nil
 }
@@ -302,7 +303,7 @@ func (g *Generator) writeJava(filePath, constantModule, body string) error {
 		return err
 	}
 	if g.emitted[rel] {
-		return fmt.Errorf("conflicting outputs for %q: duplicate Java class or generated helper", rel)
+		return i18n.Errorf("conflicting outputs for %q: duplicate Java class or generated helper", "输出文件 %q 冲突，Java 类或生成的辅助类重复", rel)
 	}
 	g.emitted[rel] = true
 	marker, err := g.constants.Marker(constantModule, rel)

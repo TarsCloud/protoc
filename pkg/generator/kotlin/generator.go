@@ -14,13 +14,13 @@
 package kotlin
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/internal/jvm"
 	"github.com/TarsCloud/protoc/pkg/ast"
 )
@@ -118,7 +118,7 @@ func (g *Generator) SetMode(mode string) error {
 	case ModeClient:
 		g.opts.Mode = ModeClient
 	default:
-		return fmt.Errorf("unsupported kotlin mode %q (expected: all, servant, client)", mode)
+		return i18n.Errorf("unsupported kotlin mode %q (expected: all, servant, client)", "不支持的 Kotlin 模式 %q（可选 all、servant、client）", mode)
 	}
 	return nil
 }
@@ -158,12 +158,12 @@ func (g *Generator) ApplyOptions(opts map[string]string) error {
 			} else {
 				b, err := strconv.ParseBool(v)
 				if err != nil {
-					return fmt.Errorf("invalid kotlin coroutines option %q: %w", v, err)
+					return i18n.Errorf("invalid kotlin coroutines option %q: %w", "无效的 Kotlin 协程选项 %q: %w", v, err)
 				}
 				g.SetCoroutines(b)
 			}
 		default:
-			return fmt.Errorf("unknown kotlin option %q", k)
+			return i18n.Errorf("unknown kotlin option %q", "未知的 Kotlin 选项 %q", k)
 		}
 	}
 	return nil
@@ -185,10 +185,10 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 	for _, relPath := range paths {
 		fullPath := filepath.Join(g.baseDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
-			return fmt.Errorf("create output directory for %s: %w", relPath, err)
+			return i18n.Errorf("create output directory for %s: %w", "为 %s 创建输出目录失败: %w", relPath, err)
 		}
 		if err := os.WriteFile(fullPath, files[relPath], 0644); err != nil {
-			return fmt.Errorf("write generated file %s: %w", relPath, err)
+			return i18n.Errorf("write generated file %s: %w", "写入生成文件 %s 失败: %w", relPath, err)
 		}
 	}
 	return nil
@@ -199,7 +199,7 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 // This method has no filesystem side effects and integrates directly with GeneratorContext.
 func (g *Generator) GenerateFiles(doc *ast.Document, baseName string) (map[string][]byte, error) {
 	if doc == nil {
-		return nil, fmt.Errorf("kotlin generator: nil AST document")
+		return nil, i18n.Errorf("kotlin generator: nil AST document", "Kotlin 生成器的 AST 文档为空")
 	}
 
 	if err := jvm.Validate(doc, "kotlin", g.opts.Mode != ModeServant, g.opts.Mode != ModeServant && g.opts.Coroutines); err != nil {
@@ -299,7 +299,7 @@ func (g *Generator) generateNamespaceFiles(ns *ast.Namespace, out map[string][]b
 	write := func(name string, content []byte, constantModule string) error {
 		rel := pkgDir + "/" + name
 		if _, ok := out[rel]; ok {
-			return fmt.Errorf("conflicting outputs for %q: duplicate Kotlin type or generated helper", rel)
+			return i18n.Errorf("conflicting outputs for %q: duplicate Kotlin type or generated helper", "输出文件 %q 冲突，Kotlin 类型或生成的辅助类重复", rel)
 		}
 		marker, err := g.constants.Marker(constantModule, rel)
 		if err != nil {

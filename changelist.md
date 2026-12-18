@@ -2,6 +2,10 @@
 
 [中文详细记录](CHANGELOG.zh.md) · [English changelog](CHANGELOG.md)
 
+## 未发布
+
+- 编译器、兼容命令和安装管理命令根据系统语言显示中文或英文。可用 `--lang=en|zh` 或 `TARSC_LANG` 覆盖。生成文件和机器可读输出保持不变。
+
 ## v1.1.1 (2026-12-18)
 
 - 统一各语言工具、`tars2case` 和 `tarsmerge` 的 `--version` 输出，增加联系邮箱。`tars2case --version` 现在会打印完整版本信息。

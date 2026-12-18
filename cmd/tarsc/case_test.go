@@ -37,7 +37,7 @@ func TestCaseFormats(t *testing.T) {
 	}
 	run := func(args ...string) string {
 		var buf bytes.Buffer
-		if err := generateCases(append([]string{file}, args...), &buf); err != nil {
+		if err := generateCases(append([]string{file}, args...), &buf, "en"); err != nil {
 			t.Fatal(err)
 		}
 		return buf.String()
@@ -75,7 +75,7 @@ func TestCaseFormats(t *testing.T) {
 
 func TestCaseErrors(t *testing.T) {
 	for _, args := range [][]string{nil, {"--dir"}, {"--out=../escape", "x.tars"}, {"--bad"}, {"missing.tars"}} {
-		if err := generateCases(args, &bytes.Buffer{}); err == nil {
+		if err := generateCases(args, &bytes.Buffer{}, "en"); err == nil {
 			t.Errorf("accepted %v", args)
 		}
 	}

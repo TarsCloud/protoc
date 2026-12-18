@@ -12,9 +12,8 @@
 package kotlin
 
 import (
-	"fmt"
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/internal/jvm"
-
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
@@ -29,7 +28,7 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		Features:        compiler.FeatureDescriptorPool,
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
 			if req == nil {
-				return fmt.Errorf("kotlin generator: nil generate request")
+				return i18n.Errorf("kotlin generator: nil generate request", "Kotlin 生成器的生成请求为空")
 			}
 			gen := NewGenerator("")
 			if err := gen.ApplyOptions(req.Options); err != nil {

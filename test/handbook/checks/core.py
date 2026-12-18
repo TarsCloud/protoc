@@ -131,6 +131,7 @@ def compiler_path():
 
 # The default version string of a source build does not identify its feature set.
 RELEASES = {
+    "1.1.0": "ef70e0959007e8a25d085f779890f00a8b4ceeba",
     "1.0.0": "11337a604b4c023a6ce4cc216a27c6db2e1504e4",
     "1.1.0-dev.2": "f289ab1e562439d6fef2057fcb0d0a4e2fdb915a",
 }
@@ -144,9 +145,19 @@ def baseline():
     if not selected:
         selected = next((name for name, commit in RELEASES.items()
                          if commit in info and f"版本: {name}\n" in info), None)
+    # The reissued tag cannot contain its own commit hash. Use the pinned
+    # checkout from the matching guide, retaining the original build above.
+    if not selected and "版本: 1.1.0\n" in info:
+        guide = GUIDE / "getting-started.md"
+        if guide.is_file():
+            pin = re.search(r"^git -C protoc checkout --detach ([0-9a-f]{40})$", guide.read_text(), re.M)
+            if pin and f"({pin[1]})" in info:
+                selected = "1.1.0"
+    if selected == "1.1.0":
+        selected = "current"
     print(f"{info.strip()}\nsha256={digest} baseline={selected or 'unknown'}", flush=True)
     require(selected in (*RELEASES, "current", "1.1.0-dev"),
-            "Unknown compiler baseline. Set TARS_HANDBOOK_BASELINE=current, 1.0.0, 1.1.0-dev or 1.1.0-dev.2.")
+            "Unknown compiler baseline. Set TARS_HANDBOOK_BASELINE=current, 1.1.0, 1.0.0, 1.1.0-dev or 1.1.0-dev.2.")
     return selected
 
 
@@ -187,3 +198,24 @@ def shell_env(cwd):
 
 def bash(script):
     return ["bash", "-eo", "pipefail", "-c", script]
+
+
+@contextlib.contextmanager
+def rpc_slot():
+    """Serialize loopback examples in this checkout, including nested fault injections."""
+    key = "TARS_HANDBOOK_RPC_OWNER"
+    if os.environ.get(key) or os.name != "posix":
+        yield
+        return
+    import fcntl
+    with Path(__file__).open("rb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Waiting for handbook RPC ports 10000-10002", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        os.environ[key] = str(os.getpid())
+        try:
+            yield
+        finally:
+            os.environ.pop(key, None)

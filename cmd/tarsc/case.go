@@ -25,8 +25,7 @@ func generateCases(args []string, stdout io.Writer) error {
 			_, err := fmt.Fprintln(stdout, "tars2case [--json | --web] [--dir=DIR] [--out=NAME] [-I DIR] INPUT.tars ...")
 			return err
 		case "--version":
-			_, err := fmt.Fprintln(stdout, Version)
-			return err
+			return NewCLI().WriteVersion(stdout)
 		case "--web":
 			mode = testcase.Web
 		case "--json":

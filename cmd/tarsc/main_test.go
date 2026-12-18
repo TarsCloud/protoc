@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -447,5 +448,30 @@ func TestTarscCLISemaUnsignedNegativeDefaultWording(t *testing.T) {
 	}
 	if strings.Contains(errText, "unsigned unsigned") {
 		t.Errorf("found duplicate 'unsigned unsigned' wording in stderr:\n%s", errText)
+	}
+}
+
+func TestToolVersionBanners(t *testing.T) {
+	var want bytes.Buffer
+	if err := NewCLI().WriteVersion(&want); err != nil {
+		t.Fatal(err)
+	}
+	for name := range legacyTools {
+		args, err := compatArgs(name, []string{"--version"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		cli := NewCLI()
+		cli.SetStdout(&got)
+		if cli.Run(args) != 0 || got.String() != want.String() {
+			t.Errorf("%s --version: %q", name, got.String())
+		}
+	}
+	for name, run := range map[string]func([]string, io.Writer) error{"tars2case": generateCases, "tarsmerge": merge} {
+		var got bytes.Buffer
+		if err := run([]string{"--version"}, &got); err != nil || got.String() != want.String() {
+			t.Errorf("%s --version: %q, %v", name, got.String(), err)
+		}
 	}
 }

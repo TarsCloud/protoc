@@ -54,7 +54,7 @@ jobs:
               refs = json.loads(env["RELEASE_REFS"] or "{}")
               ref = refs.get(env["GITHUB_REF_NAME"], "")
           elif event == "schedule":
-              ref = "master"
+              ref = env["DOCS_REF"] or "master"
           else:
               ref = env["MANUAL_REF"] or env["DOCS_REF"] or "master"
           if event in ("push", "repository_dispatch") and not re.fullmatch("[0-9a-fA-F]{40}", ref):
@@ -77,6 +77,12 @@ jobs:
             echo "::error::Missing dev/tarsc/demo/run.sh in TarsDocs. Publish the handbook or select docs_ref."
             exit 1
           }
+          for page in tarsandroid/quickstart tarsandroid/app tarscsharp/quickstart tarscsharp/projects tarsios/swift tarsios/modules tarsc-runtime/c tarscpp/windows; do
+            test -f "docs/dev/$page.md" || {
+              echo "::error::TarsDocs $(git -C docs rev-parse HEAD) missing dev/$page.md. Select the matching docs_ref or TARS_DOCS_REF. For tags check TARS_DOCS_RELEASES."
+              exit 1
+            }
+          done
           echo "docs_sha=$(git -C docs rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   examples:
@@ -114,6 +120,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check documented public SDK revisions
+        run: python3 -B protoc/test/handbook/public_sdks.py
       - name: Test compiler and portable examples
         run: |
           git -C docs rev-parse HEAD
@@ -168,6 +176,68 @@ jobs:
             ${{ runner.temp }}/core.json
             ${{ runner.temp }}/node.json
 
+  clean-checkout:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: protoc
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TarsCloud/TarsDocs
+          ref: ${{ needs.resolve.outputs.docs_sha }}
+          path: docs
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - env:
+          TARS_CLEAN_DOCS_SHA: ${{ needs.resolve.outputs.docs_sha }}
+        run: python3 -B protoc/test/handbook/clean_checkout.py
+
+  windows:
+    needs: resolve
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: protoc
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TarsCloud/TarsDocs
+          ref: ${{ needs.resolve.outputs.docs_sha }}
+          path: docs
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TarsCloud/TarsCpp
+          ref: 7dc4f29bdd53a13b169da27003b0b81a49598fc6
+          path: cpp
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Compile the documented Windows model
+        shell: pwsh
+        working-directory: protoc
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -SkipAutomaticLocation
+          $env:TARSCPP_DIR = (Resolve-Path ../cpp).Path
+          go build -o "$env:RUNNER_TEMP/tarsc.exe" ./cmd/tarsc
+          if ($LASTEXITCODE) { throw "compiler build failed" }
+          $env:PATH = "$env:RUNNER_TEMP;$env:PATH"
+          python -B test/handbook/windows.py
+
   sdk-configuration:
     needs: examples
     if: github.event_name == 'schedule' || github.event_name == 'push'
@@ -188,7 +258,7 @@ jobs:
 
   sdk:
     # Only trusted release tags and scheduled default-branch runs use the SDK runner.
-    needs: [resolve, examples, sdk-configuration]
+    needs: [resolve, examples, sdk-configuration, windows, clean-checkout]
     if: vars.TARS_HANDBOOK_RUNNER != ''
     runs-on: [self-hosted, macOS, "${{ vars.TARS_HANDBOOK_RUNNER }}"]
     timeout-minutes: 60
@@ -204,6 +274,9 @@ jobs:
           ref: ${{ needs.resolve.outputs.docs_sha }}
           path: docs
           persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
       - name: Run all 14 language examples with preinstalled SDKs
         working-directory: protoc
         env:
@@ -211,7 +284,20 @@ jobs:
         run: |
           : "${TARS_ROOT:?Set TARS_ROOT on the runner}"
           unset TARSC_DEMO TARSC_BIN TARSC_EXECUTABLE
-          TARS_HANDBOOK_REPORT="$RUNNER_TEMP/sdk.json" ./build.sh test-handbook all
+          TARS_REQUIRE_COMPLETE=1 TARS_HANDBOOK_REPORT="$RUNNER_TEMP/sdk.json" ./build.sh test-handbook all
+      - name: Android APK on a dedicated emulator
+        working-directory: protoc
+        env:
+          ANDROID_SERIAL: ${{ vars.TARS_HANDBOOK_EMULATOR }}
+          TARS_DOCS_DIR: ${{ github.workspace }}/docs
+        run: |
+          if [ -z "$ANDROID_SERIAL" ]; then
+            echo "Android emulator skipped (TARS_HANDBOOK_EMULATOR unset)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          export TARSC_DEMO="$RUNNER_TEMP/tarsc"
+          go build -o "$TARSC_DEMO" ./cmd/tarsc
+          python3 -B test/handbook/android_app.py
       - name: Record test coverage
         if: always()
         shell: bash

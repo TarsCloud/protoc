@@ -21,6 +21,8 @@ func merge(args []string, stdout io.Writer) error {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
+		case arg == "--version":
+			return NewCLI().WriteVersion(stdout)
 		case arg == "--help" || arg == "-h":
 			_, err := fmt.Fprintln(stdout, "tarsmerge [-I DIR] [--out=FILE] INPUT.tars ...")
 			return err

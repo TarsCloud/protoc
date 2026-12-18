@@ -175,7 +175,10 @@ func (c *CommandLineInterface) Run(args []string) int {
 		return 0
 	}
 	if opts.showVersion {
-		c.printVersion()
+		if err := c.WriteVersion(c.stdout); err != nil {
+			c.printError("%v", err)
+			return 1
+		}
 		return 0
 	}
 	if opts.showLangs {
@@ -1169,13 +1172,15 @@ func (c *CommandLineInterface) printUsage() {
 	fmt.Fprintf(w, "  tarsc --descriptor_set_out=schema.json --include_imports --include_source_info message.tars\n")
 }
 
-func (c *CommandLineInterface) printVersion() {
-	fmt.Fprintf(c.stdout, "%s%starsc%s - Tars IDL Compiler\n", c.colorBold, c.colorCyan, c.colorReset)
-	fmt.Fprintf(c.stdout, "版本: %s\n", c.version)
-	fmt.Fprintf(c.stdout, "构建: %s\n", c.buildDate)
-	fmt.Fprintf(c.stdout, "内置语言: %d 种\n\n", len(c.generators))
-	fmt.Fprintln(c.stdout, "Copyright (C) 2016 THL A29 Limited, a Tencent company.")
-	fmt.Fprintln(c.stdout, "Licensed under the BSD 3-Clause License")
+// WriteVersion prints the shared compiler and compatibility tool banner.
+func (c *CommandLineInterface) WriteVersion(w io.Writer) error {
+	_, err := fmt.Fprintf(w, "%s%starsc%s - Tars IDL Compiler\n"+
+		"版本: %s\n构建: %s\n内置语言: %d 种\n\n"+
+		"Copyright (C) 2016 THL A29 Limited.\n"+
+		"Licensed under the BSD 3-Clause License\n"+
+		"Contact: ruanshudong@qq.com\n",
+		c.colorBold, c.colorCyan, c.colorReset, c.version, c.buildDate, len(c.generators))
+	return err
 }
 
 func (c *CommandLineInterface) printLanguages() {

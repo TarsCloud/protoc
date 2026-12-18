@@ -767,6 +767,9 @@ module Svc {
 		if outBuf.Len() == 0 && errBuf.Len() == 0 {
 			t.Errorf("%s produced no output", flag)
 		}
+		if flag == "--version" && (strings.Count(outBuf.String(), "ruanshudong@qq.com") != 1 || strings.Contains(outBuf.String(), "Tencent company")) {
+			t.Errorf("unexpected version banner: %s", outBuf.String())
+		}
 	}
 }
 

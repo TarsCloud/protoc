@@ -38,6 +38,10 @@ def start(path, targets):
                         "javac": version(javac_path(), "-version"), "python": version(os.getenv("TARSPYTHON_BIN", "python3"), "-V"),
                         "rustc": version("rustc", "--version")}}
     tools = report["tools"]
+    if "platforms" in targets:
+        tools["dotnet"] = version("dotnet", "--version")
+        tools["cmake"] = version("cmake", "--version")
+        tools["clang"] = version("clang", "--version")
     if "kotlin" in targets:
         tools["kotlin"] = version(os.getenv("KOTLINC", "kotlinc"), "-version")
     if "cpp" in targets or "projects" in targets or "orders" in targets:
@@ -107,3 +111,12 @@ def finish(status):
         _active["status"] = status
         _active = None
     return list(_cases)
+
+
+def outcome(cases):
+    """The initial group label isn't evidence that a test ran."""
+    if not any(case["status"] == "skipped" for case in cases):
+        return "passed"
+    if any(case["status"] == "passed" for case in cases[1:]):
+        return "partial"
+    return "skipped"

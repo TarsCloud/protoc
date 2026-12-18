@@ -30,6 +30,7 @@ REQUIRED_COMMANDS = {
     "nodejs.md": 3,
     "options.md": 10,
     "others.md": 6,
+    "android.md": 1, "c.md": 1, "csharp.md": 1, "swift.md": 1, "objc.md": 1,
     "php.md": 1,
     "python.md": 2,
     "quickstart.md": 3,

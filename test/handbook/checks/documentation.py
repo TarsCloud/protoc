@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 from checks import report
+from checks.catalog import catalog
 from checks.commerce import commerce
 from checks.commands import REQUIRED_COMMANDS, blocks, handbook_commands
 from checks.compatibility import versions
@@ -43,8 +44,26 @@ def service_contract(cwd, binary):
             params == [("App::State", False), ("App::Job", True)], "Missing Service.next contract")
 
 
+def platform_outputs():
+    # The five standalone pages and the common inventory describe the same Hello IDL.
+    inventories = blocks("others.md", "text")
+    quick = (GUIDE / "README.md").read_text()
+    for name, prefix in (("android", "gen/android-client/"), ("c", "gen/c/"),
+                         ("csharp", "gen/cs/"), ("swift", "gen/swift/"), ("objc", "gen/objc/")):
+        command, = blocks(name + ".md", "sh")
+        dest = "gen/android/" if name == "android" else prefix
+        mode = {"android": "client:", "swift": "models_only:", "objc": "models_only:"}.get(name, "")
+        require(f"`{command.strip()}`" in quick and command.strip() == f"tarsc --{name}_out={mode}{dest.rstrip('/')} Hello.tars",
+                f"Incorrect {name} guide command")
+        files = {line.replace(prefix, dest, 1) for block in inventories for line in block.splitlines()
+                 if line.startswith(prefix)}
+        require(files, "Missing Hello inventory for " + name)
+        yield name + ".md", files
+
+
 def documentation(cwd):
     handbook_commands()
+    platform_files = dict(platform_outputs())
     pages = sorted(GUIDE.rglob("*.md")) + [GUIDE.parent / "tarsc.md"]
     commands = []
     links = 0
@@ -59,6 +78,11 @@ def documentation(cwd):
             continue
         require(text.count("```") % 2 == 0, f"{page}: unclosed code fence")
         if page.name == "versions.md":
+            for sdk in ("Java", "Tup"):
+                source = sdk.upper() + "_SOURCE"
+                commit = re.search(r'git -C "\$' + source + r'" archive ([a-f0-9]{40}) ', text)
+                require(commit and f"tar -xzf Tars{sdk}-{commit[1][:7]}.tar.gz" in text,
+                        f"Tars{sdk} archive name must match its source commit")
             # Managed operations are tested separately with an isolated HOME.
             text = re.sub(r"```bash\n.*?```|`tarsc (?:install|uninstall|check-update|upgrade|update-lock)[^`]*`",
                           "", text, flags=re.S)
@@ -112,6 +136,8 @@ def documentation(cwd):
     commands = [(page, line) for page, line in commands if page not in team_pages]
     delivery_count = 0
     if profile == "current":
+        catalog(cwd / "catalog")
+        report.step("independent team delivery")
         commerce(cwd / "commerce")
         work = cwd / "publish"
         shutil.copytree(cwd / "idl", work / "idl")
@@ -184,6 +210,9 @@ def documentation(cwd):
             if "--descriptor_set_in" in line:
                 execute([binary, *shlex.split(schema[page])[1:]], dest)
             execute([binary, *shlex.split(line)[1:]], dest)
+            if page in platform_files:
+                actual = {p.relative_to(dest).as_posix() for p in (dest / "gen").rglob("*") if p.is_file()}
+                require(actual == platform_files[page], f"{page}: wrong platform outputs {actual}")
             if page == "advanced.md" and "gen/hello.jar" in line:
                 jar = next(b for b in blocks(page, "sh") if line in b)
                 require(jar.splitlines()[1:] == ["jar tf gen/hello.jar"], "Incorrect jar command")

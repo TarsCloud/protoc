@@ -4,6 +4,23 @@
 
 ## 快速开始
 
+当前源码下，docs 还通过 [catalog.py](checks/catalog.py) 检查中文首页、导航、环境、安装、Kubernetes、基础协议、语言指南、Hello World 和示例索引中的本地链接，检查 Rust 入口及编译器解析提示。它从基础概念页和 Node 指南提取命令，实际生成 C++、Go、JavaScript 和 TypeScript 文件，并验证 C++ 数组、字节容器与指针的行为。历史备份和外站不在这组检查内。
+
+完整 Tars 工作区的 all 包含以下两个目标。也可在 protoc 根目录用 `bash test/handbook/verify.sh sdk-guides platforms` 单独运行。这两组会实际执行。sdk-guides 检查各 SDK 独立选出的锁定程序，platforms 使用选定的编译器。若旧编译器缺少必需能力，按失败处理。
+
+- [sdk-guides](test_sdk_guides.py) 校验版本表的七个锁、当前宿主机程序 SHA-256、实际版本及提交。检查 CMake 的锁解析、Go 启动器生成包和 Make 工程编译、Rust interop、JS/TS 脚手架、PHP Composer 两种配置和 Python wheel。先安装锁定程序，准备 Go 依赖、Cargo 离线缓存、Node、PHP CLI 和含 TarsPython 的虚拟环境。可设置 TARSC_CACHE_DIR、TARSPYTHON_BIN 和 TARS_COMPOSER_PHP（默认 php，需支持普通脚本和 -l）。需要逐项定位时执行 `python3 -B test/handbook/test_sdk_guides.py -v`。另一个 build 目标在 TarsJava 副本运行 Gradle 的 :interop:checkKotlinRpc、:tars-android:test 和 :tars-android:offlineZip。
+- [platforms](checks/platforms.py) 读取平台页中的 CMake、SwiftPM、.NET 8、ARC 和 Android 代码。额外要求 Clang 与 AddressSanitizer、CMake、.NET 8 SDK、包含 TarsKit 的 tup/tup-swift、JDK 21 和两个 Android JAR。C、C# 和 Swift 比对相同的结构体字节。[wire.py](wire.py) 用 Go 编码 13 个 int32 边界值，让 C 的两种 char 配置、Swift 和 C# 解码后逐字节回写。平台组还验证同名 Swift 类型的正反例、Objective-C 两种内存管理方式、.NET 多项目和 Kotlin 调用 Java 代理。Windows 示例的宿主机编译、Android 辅助类的 JVM 调用与以下原生任务分别报告。
+
+### 独立环境检查
+
+以下四项依赖网络或指定平台，独立于 all。对同一个 protoc 检出的 POSIX 任务，rpc_slot 会串行执行占用共享端口的检查。不同检出和手工启动的示例仍需错开。
+
+1. `python3 -B test/handbook/clean_checkout.py` 在空目录按入门页检出源码，编译固定提交并运行 Go 两端。CI 用 TARS_CLEAN_DOCS_SHA 选择与其他任务相同的手册版本，本地默认使用公开 master。
+2. 在 Windows Developer PowerShell 设置 TARSCPP_DIR，准备 PATH 中的 tarsc.exe、cl.exe、pwsh，运行 `python -B test/handbook/windows.py`。该任务编译 probe.obj，并在临时盘符上重复生成后检查来源标记，结束后释放盘符。带锁路径使用临时 SDK 副本、实际 PowerShell 解析器和本次构建的程序摘要，检查 PATH 中错误版本、带空格的缓存路径和显式覆盖摘要错误。
+3. `python3 -B test/handbook/android_app.py` 使用 TarsJava 的 Gradle Wrapper、SDK 34、JDK 21、unzip 和 Android Gradle Plugin 8.7.3。先启动空闲的 API 34 模拟器，设置 ANDROID_SERIAL 为其 emulator- 开头的序列号，设置 TARSC_DEMO 为当前编译器绝对路径。脚本从 SDK 源码副本分别构建离线 ZIP 和隔离 Maven 仓库，执行 app.md 中的设置、应用配置和 Activity，逐个安装 APK，用 UI Automator 核对成功与断连页面，最后卸载。已存在 demo.handbook 会报错。SDK 运行器可用仓库变量 TARS_HANDBOOK_EMULATOR 开启这一步，未配置会记录跳过。
+
+4. `python3 -B test/handbook/public_sdks.py` 按版本页检出公开 TarsTup 和 TarsJava，确认缺失的模块并构建 CMake 工程。macOS 额外运行不依赖新版 SDK 的 Swift 和 Objective-C 模型。该任务不能代替配套版本的二进制和 APK 验证。
+
 在 Tars 总仓库中，默认使用与 protoc 同级的 docs 和语言 SDK。请确保 docs 检出包含 `dev/tarsc/demo/run.sh`。单独检出时，可通过以下环境变量指定绝对路径。
 
 | 变量 | 作用 |
@@ -12,11 +29,11 @@
 | `TARS_DOCS_DIR` | 中文 docs 仓库根目录，应包含 SUMMARY.md 和 dev/tarsc，默认为 `$TARS_ROOT/docs` |
 | `TARSC_DEMO` | 指定待测编译器，优先于 TARSC_EXECUTABLE。两者均未指定时用 Go 在临时目录构建当前检出的 cmd/tarsc |
 
-默认构建自动选用 `current`。指定外部编译器时，除独立的 build 外，所有目标都在执行前根据版本和完整构建提交识别 `1.0.0` 和 `1.1.0-dev.2`，打印二进制 SHA-256 供复核。没有构建信息的本地二进制、旧的 `1.1.0-dev` 或其他版本需要显式指定 `TARS_HANDBOOK_BASELINE`。可选值为以上三个历史版本及 `current`。按实际源码能力选择，旧提交也可能显示 2.0.0-dev。未识别出基准时会在运行前退出，单跑某个语言也遵守此规则。摘要日志不能代替安装器的完整性校验。
+默认构建自动选用 `current`。指定外部编译器时，除独立的 build 外，所有目标都在执行前根据版本和完整构建提交识别 `1.0.0`、`1.1.0-dev.2` 和 `1.1.0`（按 current 检查），打印二进制 SHA-256 供复核。没有构建信息的本地二进制、旧的 `1.1.0-dev` 或其他版本需要显式指定 `TARS_HANDBOOK_BASELINE`。可选值为以上版本及 `current`。按实际源码能力选择，旧提交也可能显示 2.0.0-dev。未识别出基准时会在运行前退出，单跑某个语言也遵守此规则。摘要日志不能代替安装器的完整性校验。
 
 仅检查文档需要 Bash、Python 3.9+、POSIX 进程组和 GNU Make。从源码构建需要 Go。语言示例还需要相应 SDK，详见 docs 检出中的 `dev/tarsc/getting-started.md` 和 `dev/tarsc/demo/README.md`。build 使用 Java 工程锁定的编译器。
 
-可单独运行 `python3 -B test/handbook/test_runner.py`，检查默认值示例的三层编译器选择顺序、未知编译器的拒绝逻辑、跳过原因和失败步骤。此检查由 CI 单独运行，不计入手册的 23 组。
+可单独运行 `python3 -B test/handbook/test_runner.py`，检查默认值示例的三层编译器选择顺序、未知编译器的拒绝逻辑、跳过原因和失败步骤。此检查由 CI 单独运行，不计入手册的 25 组。
 
 不传参数默认运行 docs，支持一次指定多组。只想检查某种语言时用目标名，例如 `bash test/handbook/verify.sh python`。
 
@@ -77,7 +94,7 @@ bash test/handbook/verify.sh cpp node typescript java kotlin android
 - Node.js 直接使用 defaults.md 中的环境准备、生成命令、脚本文件名和启动命令，在 PATH 前放置会报错的另一份 tarsc，确认 TARSC_DEMO 优先。标准输出单独逐行按原文匹配。negative 在临时副本改错版本选择、文件名和命令，确保检查能失败。
 - 在 protoc 根目录执行 `go test ./pkg/compiler -run 'Test(Default|Numeric)'`，快速验证有符号和无符号整数边界、常量链、进制、浮点极值、枚举范围与未声明的枚举值。
 
-**全量通过时最后一行是 `23/23 passed`**，包含 9 组检查和 14 种语言。缺依赖算失败。目标失败会输出 FAIL 并继续其他目标，最后返回非零退出码。启动脚本本身出错或收到中断信号时可能提前退出。
+**全量通过时最后一行是 `25/25 passed`**，包含 11 组检查和 14 种语言。缺依赖算失败。目标失败会输出 FAIL 并继续其他目标，最后返回非零退出码。启动脚本本身出错或收到中断信号时可能提前退出。
 
 ### 多文件工程的回归范围
 
@@ -112,7 +129,7 @@ bash test/handbook/verify.sh cpp node typescript java kotlin android
 
 [命令和片段索引](checks/commands.py)中的 SECTIONS 按手册章节标题和代码块语言定位示例。调整章节标题时同步更新对应条目。修改示例后请运行对应组，单独运行 docs 不会执行所有语言片段。测试不执行整页 Shell、远程安装、包管理器升级、外链访问和设备部署。Make 回退通过带调用记录的兼容入口验证，真实旧版工具互通仍需项目自行验证。
 
-`negative-core` 是 negative 的轻量子集，只依赖 Go、TarsGo、Node.js 和 NODE_TEST_ROOT 及 docs 的基础工具，跳过 Python SDK 和订单工程的故障注入。它不单独计入 23 组。negative 检查 Go 截止时间和主动取消、Python 异常回调或等待超时、Node.js 超时。还会在临时副本中改错快速入门的目录树和数量、Go 依赖提交、语言标记命令、默认值输出、多文件工程的 Go 测试路径、Python 解释器和 manifest 参数、订单编译文件、重复写入返回码、分页上限、插件结果路径、生成命令、Python 方法和 Make 依赖参数，并让服务返回错误用户名，只有检测到预期失败才通过。它还会向测试子进程发送 SIGTERM 和 SIGHUP，检查是否清理了模拟的长时间任务。
+`negative-core` 是 negative 的轻量子集，只依赖 Go、TarsGo、Node.js 和 NODE_TEST_ROOT 及 docs 的基础工具，跳过 Python SDK 和订单工程的故障注入。它不单独计入 25 组。negative 检查 Go 截止时间和主动取消、Python 异常回调或等待超时、Node.js 超时。还会在临时副本中改错快速入门的目录树和数量、Go 依赖提交、语言标记命令、默认值输出、多文件工程的 Go 测试路径、Python 解释器和 manifest 参数、订单编译文件、重复写入返回码、分页上限、插件结果路径、生成命令、Python 方法和 Make 依赖参数，并让服务返回错误用户名，只有检测到预期失败才通过。它还会向测试子进程发送 SIGTERM 和 SIGHUP，检查是否清理了模拟的长时间任务。
 
 orders 按顺序执行订单页的初始化、编译、启动和调用。projects 从正文读取 CMake、Cargo 和 TypeScript 命令。在临时空目录执行正文 npm 初始化和安装命令，禁用生命周期脚本、审计和捐赠提示，再核对实际安装的版本。首次运行需能访问 npm 或已有完整缓存，缓存齐全时可设置 `npm_config_offline=true`。node、typescript 和 snippets 仍需按示例准备 NODE_TEST_ROOT。orders 优先使用 TARSCPP_INSTALL，源码布局会在临时目录组合 SDK 头文件和库。projects 的 CMake 示例需要显式设置 TARSCPP_INSTALL。
 
@@ -134,10 +151,10 @@ bash test/handbook/verify-jvm.sh
 
 ## 在 CI 中运行
 
-[手册工作流](../../.github/workflows/handbook.yml) 在 Linux 和 macOS 上运行 docs、boundaries、go、compatibility、node、typescript、negative-core 和 BIN-04。先发布包含 dev/tarsc 的手册。日志记录三个仓库的实际提交。工作流在 protoc 中维护，按以下规则选择 TarsCloud/TarsDocs 的版本。
+[手册工作流](../../.github/workflows/handbook.yml) 在 Linux 和 macOS 上运行 docs、boundaries、go、compatibility、node、typescript、negative-core 和 BIN-04。先发布包含 dev/tarsc 和各平台指南的手册，再用其完整 SHA 设置 TARS_DOCS_REF 并验证编译器变更。旧手册重跑请配套使用当时的 protoc 工作流和标签映射。resolve 会提前检查平台页，缺页时报告实际手册提交和应调整的变量。日志记录三个仓库的实际提交。工作流在 protoc 中维护，按以下规则选择 TarsCloud/TarsDocs 的版本。
 
 - 相关 PR 使用仓库变量 `TARS_DOCS_REF`，未设置时使用 master。手动运行可用 `docs_ref` 覆盖。
-- 每天 UTC 04:37 检查 master，覆盖只更新手册的情况。需要立即联动时，已授权的发布任务可向 protoc 发送 `repository_dispatch`，事件类型为 `tars-docs-handbook`，`client_payload.docs_sha` 填写可信的 40 位手册提交 SHA。该事件运行 protoc 默认分支的工作流。
+- 每天 UTC 04:37 检查 TARS_DOCS_REF，未配置时检查 master，覆盖只更新手册的情况。需要立即联动时，已授权的发布任务可向 protoc 发送 `repository_dispatch`，事件类型为 `tars-docs-handbook`，`client_payload.docs_sha` 填写可信的 40 位手册提交 SHA。该事件运行 protoc 默认分支的工作流。
 - 推送 v 开头的标签前，维护仓库变量 `TARS_DOCS_RELEASES`，值为 JSON 对象，键是完整标签名，值是对应的 40 位手册提交 SHA。保留旧标签映射以便重跑。缺少映射、事件 SHA 无效或检出缺少手册时直接失败。
 
 ### 每日与发布全量任务
@@ -156,7 +173,7 @@ set -e
 TARS_VERIFY_TIMEOUT=600 bash test/handbook/verify.sh go compatibility
 ```
 
-全量运行还要求 Apple Foundation、Swift、PHP 扩展等依赖。不要在同一主机并行运行多个 RPC 任务。先停掉手动启动的服务，确保本机 10000 至 10002 端口可用。
+全量运行还要求 Apple Foundation、Swift、PHP 扩展等依赖。同一检出的自动任务会等待端口锁。先停掉手动启动的服务，确保本机 10000 至 10002 端口可用。
 
 每条构建和客户端命令、每次服务启动默认各 300 秒，部分故障测试使用更短的超时。脚本结束后清理临时目录和本次启动的进程组。强制终止进程或主机掉电时无法保证清理。失败时查看命令与日志，再按手动步骤（`dev/tarsc/demo/README.md`）复现。测试会执行仓库中的代码和 Makefile，请使用可信检出。
 
@@ -170,6 +187,6 @@ TARS_VERIFY_TIMEOUT=600 bash test/handbook/verify.sh go compatibility
 TARS_HANDBOOK_REPORT="$PWD/handbook.json" ./build.sh test-handbook all
 ```
 
-报告的 baseline 表示选择的兼容基准。results 按目标记录状态和耗时，cases 按主要步骤记录 passed、failed、interrupted 或带原因的 skipped。某一组通过仍需核对跳过项。报告记录编译器版本和 SHA-256，revisions 和 dirty 分别记录检出提交与工作区是否有本地变动。dirty 为 true 时应另存补丁。tools 按目标收集相关工具和依赖版本，包括 Kotlin、C++、Swift、PHP 和 phptars、Mono 和 Roslyn，以及 NODE_TEST_ROOT 下的 TypeScript、@tars/rpc 和 @tars/stream。无法读取的版本为 null。外部预编译库和容器未必来自检出提交。检查失败时查看对应目标的控制台日志，缺少结果的目标尚未完成。build 单独运行时由 SDK 自行选择编译器。
+报告的 baseline 表示选择的兼容基准。results 按目标记录状态和耗时，cases 按主要步骤记录 passed、failed、interrupted 或带原因的 skipped。目标仅跳过时记为 skipped，部分执行并存在跳过项时为 partial。两者都不计入通过数。counts 汇总四种结果。默认失败返回非零，设置 TARS_REQUIRE_COMPLETE=1 后不完整的结果也会返回非零，SDK 工作流已启用此设置。报告记录编译器版本和 SHA-256，revisions 和 dirty 分别记录检出提交与工作区是否有本地变动。dirty 为 true 时应另存补丁。tools 按目标收集相关工具和依赖版本，包括 Kotlin、C++、Swift、PHP 和 phptars、Mono 和 Roslyn，以及 NODE_TEST_ROOT 下的 TypeScript、@tars/rpc 和 @tars/stream。无法读取的版本为 null。外部预编译库和容器未必来自检出提交。检查失败时查看对应目标的控制台日志，缺少结果的目标尚未完成。build 单独运行时由 SDK 自行选择编译器。
 
 CI 先解析一次文档提交，再固定该 SHA 运行各平台任务。任务摘要列出已执行和未执行项，并上传 JSON。未配置 SDK 运行器时，计划任务会在摘要中说明跳过，发布标签任务会失败。版本切换使用隔离 HOME 和本地缓存，设置 `TARS_HANDBOOK_TARSC_1_0_0` 可指定本机可信的 1.0.0 可执行文件。未指定且 Go 可用时构建另一个带测试版本号的程序。无 Go 的离线环境使用包装程序验证 PATH 和切换行为，不代表实际历史发布包已验证。

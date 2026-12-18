@@ -39,6 +39,7 @@ def build(cwd):
         run.append("--offline")
     execute(["sh", "scripts/install-tarsc.sh", "--resolve"], java, env)
     execute([*run, ":examples:tars-native-server:installDist", ":tars-android:jar", ":tars-codec:jar",
+             ":tars-android:test", ":tars-android:offlineZip", ":interop:checkKotlinRpc",
              ":tars-common-api:publishToMavenLocal", ":tars-netty:publishToMavenLocal",
              ":tars-core:publishToMavenLocal"], java, env)
     execute(["bash", SUITE / "verify-jvm.sh", m2], cwd, env, "PASS Java SDK lock and Maven")

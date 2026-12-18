@@ -1,0 +1,12 @@
+module Edge {
+    enum State { OPEN = 10, CLOSED = 20 };
+    const int PAD = 010;
+    struct Job {
+        0 require int id = PAD;
+        1 optional State status = 20;
+        2 optional State nextState = State::CLOSED;
+        3 optional State initial = Edge::State::OPEN;
+        4 optional int count = 010;
+        5 optional State implicitState;
+    };
+};

@@ -58,12 +58,12 @@ func TestGoAndPythonCompatibility(t *testing.T) {
 	read("cycle/shared/base/shared.go", "omitempty")
 	out := filepath.Join(root, "python package")
 	generate("tars2py", "--dir", out, base, service)
-	read("python package/svc.py", "from .shared import *", "from tars.kernel", "class Echo(Servant)", "class EchoProxy:", "class EchoPrxCallback", "def async_ping(", "def async_response_echo(")
+	read("python package/svc.py", "from . import shared as _tars_dep0", "_tars_dep0.Item", "from tars.kernel", "class Echo(Servant)", "class EchoProxy:", "class EchoPrxCallback", "def async_ping(", "def async_response_echo(")
 	put(filepath.Join(out, "__init__.py"), "# application-owned")
 	generate("tars2python", service, "--dir="+out)
 	read("python package/__init__.py", "# application-owned")
 	if NewCLI().Run([]string{"--python_out=" + out, base, service}) != 0 {
 		t.Fatal("native Python generation failed")
 	}
-	read("python package/svc/svc.py", "from base.shared import *")
+	read("python package/svc/svc.py", "import base.shared as _tars_dep0", "_tars_dep0.Item")
 }

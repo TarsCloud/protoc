@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/jvm"
 	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
@@ -109,23 +110,25 @@ func (g *Generator) renderStructFile(ns *ast.Namespace, s *ast.Struct) (string, 
 		supers = fmt.Sprintf("TarsStructBase(), Comparable<%s>", structIdent)
 	}
 
-	// Kotlin `data class` requires at least one primary constructor parameter.
-	if len(s.Fields) > 0 {
+	dataClass := len(s.Fields) > 0 && jvm.FitsConstructor(s, true)
+	if dataClass {
 		body.WriteString(fmt.Sprintf("data class %s @JvmOverloads constructor(\n", structIdent))
-		for i, f := range s.Fields {
-			emitKDoc(&body, "    ", f, "")
-			ktFieldType := g.toKotlinFieldType(ns, f, imp)
-			defaultExpr := g.getKotlinFieldDefault(ns, f, imp)
-			body.WriteString(fmt.Sprintf("    @field:TarsStructProperty(order = %d, isRequire = %t)\n", f.Tag, f.IsRequired))
-			comma := ","
-			if i == len(s.Fields)-1 {
-				comma = ""
-			}
-			body.WriteString(fmt.Sprintf("    var %s: %s = %s%s\n", ktIdent(f.Name), ktFieldType, defaultExpr, comma))
-		}
-		body.WriteString(fmt.Sprintf(") : %s {\n\n", supers))
 	} else {
 		body.WriteString(fmt.Sprintf("class %s : %s {\n\n", structIdent, supers))
+	}
+	for i, f := range s.Fields {
+		emitKDoc(&body, "    ", f, "")
+		ktFieldType := g.toKotlinFieldType(ns, f, imp)
+		defaultExpr := g.getKotlinFieldDefault(ns, f, imp)
+		body.WriteString(fmt.Sprintf("    @field:TarsStructProperty(order = %d, isRequire = %t)\n", f.Tag, f.IsRequired))
+		comma := ","
+		if !dataClass || i == len(s.Fields)-1 {
+			comma = ""
+		}
+		body.WriteString(fmt.Sprintf("    var %s: %s = %s%s\n", ktIdent(f.Name), ktFieldType, defaultExpr, comma))
+	}
+	if dataClass {
+		body.WriteString(fmt.Sprintf(") : %s {\n\n", supers))
 	}
 
 	// newInit() for zero-reflection instantiation
@@ -133,14 +136,14 @@ func (g *Generator) renderStructFile(ns *ast.Namespace, s *ast.Struct) (string, 
 
 	// writeTo()
 	body.WriteString("    override fun writeTo(_os: TarsOutputStream) {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		g.emitStructFieldWrite(&body, ns, f, imp)
 	}
 	body.WriteString("    }\n\n")
 
 	// readFrom()
 	body.WriteString("    override fun readFrom(_is: TarsInputStream) {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		g.emitStructFieldRead(&body, ns, f, imp)
 	}
 	body.WriteString("    }\n\n")

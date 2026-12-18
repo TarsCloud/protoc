@@ -1,0 +1,6 @@
+module Sample {
+    struct Flags {
+        0 require bool enabled = false;
+        1 optional bool extra;
+    };
+};

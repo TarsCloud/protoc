@@ -14,13 +14,14 @@
 package kotlin
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
+	"github.com/TarsCloud/protoc/internal/jvm"
 	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
@@ -57,8 +58,9 @@ func DefaultOptions() Options {
 
 // Generator generates Kotlin source files compatible with TarsJava 2.0.0.
 type Generator struct {
-	baseDir string
-	opts    Options
+	constants jvm.Constants
+	baseDir   string
+	opts      Options
 
 	// Per-document symbol tables rebuilt at the start of every GenerateFiles call.
 	enumsByFull     map[string]bool            // "Ns::EnumName" -> true
@@ -116,7 +118,7 @@ func (g *Generator) SetMode(mode string) error {
 	case ModeClient:
 		g.opts.Mode = ModeClient
 	default:
-		return fmt.Errorf("unsupported kotlin mode %q (expected: all, servant, client)", mode)
+		return i18n.Errorf("unsupported kotlin mode %q (expected: all, servant, client)", "不支持的 Kotlin 模式 %q（可选 all、servant、client）", mode)
 	}
 	return nil
 }
@@ -156,12 +158,12 @@ func (g *Generator) ApplyOptions(opts map[string]string) error {
 			} else {
 				b, err := strconv.ParseBool(v)
 				if err != nil {
-					return fmt.Errorf("invalid kotlin coroutines option %q: %w", v, err)
+					return i18n.Errorf("invalid kotlin coroutines option %q: %w", "无效的 Kotlin 协程选项 %q: %w", v, err)
 				}
 				g.SetCoroutines(b)
 			}
 		default:
-			return fmt.Errorf("unknown kotlin option %q", k)
+			return i18n.Errorf("unknown kotlin option %q", "未知的 Kotlin 选项 %q", k)
 		}
 	}
 	return nil
@@ -183,10 +185,10 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 	for _, relPath := range paths {
 		fullPath := filepath.Join(g.baseDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
-			return fmt.Errorf("create output directory for %s: %w", relPath, err)
+			return i18n.Errorf("create output directory for %s: %w", "为 %s 创建输出目录失败: %w", relPath, err)
 		}
 		if err := os.WriteFile(fullPath, files[relPath], 0644); err != nil {
-			return fmt.Errorf("write generated file %s: %w", relPath, err)
+			return i18n.Errorf("write generated file %s: %w", "写入生成文件 %s 失败: %w", relPath, err)
 		}
 	}
 	return nil
@@ -197,13 +199,16 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 // This method has no filesystem side effects and integrates directly with GeneratorContext.
 func (g *Generator) GenerateFiles(doc *ast.Document, baseName string) (map[string][]byte, error) {
 	if doc == nil {
-		return nil, fmt.Errorf("kotlin generator: nil AST document")
+		return nil, i18n.Errorf("kotlin generator: nil AST document", "Kotlin 生成器的 AST 文档为空")
 	}
 
+	if err := jvm.Validate(doc, "kotlin", g.opts.Mode != ModeServant, g.opts.Mode != ModeServant && g.opts.Coroutines); err != nil {
+		return nil, err
+	}
 	g.resetIndex(doc)
 
 	out := make(map[string][]byte)
-	for _, ns := range doc.Namespaces {
+	for _, ns := range doc.MergedNamespaces() {
 		if err := g.generateNamespaceFiles(ns, out); err != nil {
 			return nil, err
 		}
@@ -291,52 +296,51 @@ func (g *Generator) registerNamespace(ns *ast.Namespace, isPrimary bool) {
 func (g *Generator) generateNamespaceFiles(ns *ast.Namespace, out map[string][]byte) error {
 	pkgDir := strings.ReplaceAll(g.getPackageName(ns), ".", "/")
 
-	// 1. Constants object
+	write := func(name string, content []byte, constantModule string) error {
+		rel := pkgDir + "/" + name
+		if _, ok := out[rel]; ok {
+			return i18n.Errorf("conflicting outputs for %q: duplicate Kotlin type or generated helper", "输出文件 %q 冲突，Kotlin 类型或生成的辅助类重复", rel)
+		}
+		marker, err := g.constants.Marker(constantModule, rel)
+		if err != nil {
+			return err
+		}
+		out[rel] = append([]byte(marker), content...)
+		return nil
+	}
 	if len(ns.Consts) > 0 {
 		name, content := g.renderConstFile(ns)
-		out[pkgDir+"/"+name] = content
-	}
-
-	// 2. Enums
-	for _, e := range ns.Enums {
-		name, content := g.renderEnumFile(ns, e)
-		out[pkgDir+"/"+name] = content
-	}
-
-	// 3. Structs
-	for _, s := range ns.Structs {
-		name, content := g.renderStructFile(ns, s)
-		out[pkgDir+"/"+name] = content
-	}
-
-	// 4. Interfaces (according to mode)
-	for _, iface := range ns.Interfaces {
-		switch g.opts.Mode {
-		case ModeServant:
-			name, content := g.renderServantFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderServantDispatcherFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-		case ModeClient:
-			name, content := g.renderPrxFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderPrxProxyFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderPrxCallbackFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-		default: // ModeAll
-			name, content := g.renderPrxFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderPrxProxyFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderPrxCallbackFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderServantFile(ns, iface)
-			out[pkgDir+"/"+name] = content
-			name, content = g.renderServantDispatcherFile(ns, iface)
-			out[pkgDir+"/"+name] = content
+		if err := write(name, content, ns.Name); err != nil {
+			return err
 		}
 	}
-
+	for _, e := range ns.Enums {
+		name, content := g.renderEnumFile(ns, e)
+		if err := write(name, content, ""); err != nil {
+			return err
+		}
+	}
+	for _, s := range ns.Structs {
+		name, content := g.renderStructFile(ns, s)
+		if err := write(name, content, ""); err != nil {
+			return err
+		}
+	}
+	type renderFunc func(*ast.Namespace, *ast.Interface) (string, []byte)
+	var helpers []renderFunc
+	if g.opts.Mode != ModeServant {
+		helpers = append(helpers, g.renderPrxFile, g.renderPrxProxyFile, g.renderPrxCallbackFile)
+	}
+	if g.opts.Mode != ModeClient {
+		helpers = append(helpers, g.renderServantFile, g.renderServantDispatcherFile)
+	}
+	for _, iface := range ns.Interfaces {
+		for _, render := range helpers {
+			name, content := render(ns, iface)
+			if err := write(name, content, ""); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }

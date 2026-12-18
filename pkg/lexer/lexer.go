@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 // TokenType represents the type of a token
@@ -188,6 +190,7 @@ func (t Token) String() string {
 
 // Lexer performs lexical analysis on Tars IDL source.
 type Lexer struct {
+	lang         i18n.Language
 	input        string
 	pos          int
 	line         int
@@ -198,6 +201,9 @@ type Lexer struct {
 	comments     []Comment
 	fileComments string
 }
+
+// SetLanguage selects the language of lexical errors for this lexer.
+func (l *Lexer) SetLanguage(lang string) { l.lang = i18n.Language(lang) }
 
 // NewLexer creates a new Lexer for the given input.
 func NewLexer(input string) *Lexer {
@@ -233,7 +239,7 @@ func (l *Lexer) Tokenize() ([]Token, error) {
 		pendingComments, errTok := l.skipWhitespaceAndComments()
 		if errTok != nil {
 			l.tokens = append(l.tokens, *errTok)
-			return nil, fmt.Errorf("lexer error at line %d, column %d: %s", errTok.Line, errTok.Column, errTok.Value)
+			return nil, fmt.Errorf(l.lang.Text("lexer error at line %d, column %d: %s", "词法错误，第 %d 行第 %d 列: %s"), errTok.Line, errTok.Column, errTok.Value)
 		}
 
 		// Split pendingComments into trailing comments for the previous token
@@ -247,7 +253,7 @@ func (l *Lexer) Tokenize() ([]Token, error) {
 			break
 		}
 		if token.Type == TOKEN_ERROR {
-			return nil, fmt.Errorf("lexer error at line %d, column %d: %s", token.Line, token.Column, token.Value)
+			return nil, fmt.Errorf(l.lang.Text("lexer error at line %d, column %d: %s", "词法错误，第 %d 行第 %d 列: %s"), token.Line, token.Column, token.Value)
 		}
 	}
 	return l.tokens, nil
@@ -414,7 +420,7 @@ func (l *Lexer) nextTokenCore() Token {
 	}
 
 	l.advance(1)
-	return l.makeToken(TOKEN_ERROR, fmt.Sprintf("unexpected character: %c", ch), startLine, startColumn)
+	return l.makeToken(TOKEN_ERROR, fmt.Sprintf(l.lang.Text("unexpected character: %c", "意外字符: %c"), ch), startLine, startColumn)
 }
 
 func (l *Lexer) makeToken(typ TokenType, val string, startLine, startCol int) Token {
@@ -499,7 +505,7 @@ func (l *Lexer) skipWhitespaceAndComments() ([]Comment, *Token) {
 				}
 				tok := Token{
 					Type:      TOKEN_ERROR,
-					Value:     "unterminated block comment",
+					Value:     l.lang.Text("unterminated block comment", "块注释未闭合"),
 					Line:      startLine,
 					Column:    startCol,
 					EndLine:   l.lastLine,
@@ -599,12 +605,12 @@ func (l *Lexer) readString() Token {
 			continue
 		}
 		if ch == '\n' {
-			return l.makeToken(TOKEN_ERROR, "unterminated string literal", startLine, startColumn)
+			return l.makeToken(TOKEN_ERROR, l.lang.Text("unterminated string literal", "字符串字面量未闭合"), startLine, startColumn)
 		}
 		sb.WriteByte(ch)
 		l.advance(1)
 	}
-	return l.makeToken(TOKEN_ERROR, "unterminated string literal", startLine, startColumn)
+	return l.makeToken(TOKEN_ERROR, l.lang.Text("unterminated string literal", "字符串字面量未闭合"), startLine, startColumn)
 }
 
 func (l *Lexer) readNumber() Token {

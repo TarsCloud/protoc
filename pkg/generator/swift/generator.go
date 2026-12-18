@@ -18,16 +18,20 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
 // Generator generates Swift code
 type Generator struct {
-	baseDir    string
-	modelsOnly bool
-	codecOnly  bool
-	enums      map[string]bool
+	baseDir          string
+	modelsOnly       bool
+	namespaced       bool
+	qualified, split map[string]bool
+	request          *compiler.GenerateRequest
+	codecOnly        bool
+	enums            map[string]bool
 }
 
 // NewGenerator creates a new Swift generator
@@ -50,9 +54,19 @@ func NewCodeGenerator() compiler.CodeGenerator {
 				g.modelsOnly = req.BoolOption("models_only", false)
 				g.codecOnly = req.BoolOption("codec_only", false)
 				if g.codecOnly && g.modelsOnly {
-					return fmt.Errorf("codec_only and models_only are mutually exclusive")
+					return i18n.Errorf("codec_only and models_only are mutually exclusive", "codec_only 和 models_only 不能同时使用")
 				}
-				return g.Generate(req.Document, req.BaseName)
+				if g.modelsOnly {
+					g.prepareModels(req)
+					g.request = req
+				} else if req.BoolOption("namespaced", false) {
+					return i18n.Errorf("Swift namespaced requires models_only", "Swift namespaced 需要 models_only")
+				}
+				doc, err := req.ResolvedDocument(true)
+				if err != nil {
+					return err
+				}
+				return g.Generate(doc, req.BaseName)
 			})
 		},
 	}
@@ -74,7 +88,7 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 		}
 	}
 
-	for _, ns := range doc.Namespaces {
+	for _, ns := range doc.MergedNamespaces() {
 		if err := g.generateNamespace(ns, baseName); err != nil {
 			return err
 		}
@@ -83,6 +97,9 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 }
 
 func (g *Generator) generateNamespace(ns *ast.Namespace, baseName string) error {
+	if g.modelsOnly && len(ns.Structs)+len(ns.Enums)+len(ns.Consts) == 0 {
+		return nil
+	}
 	// Generate types file
 	if err := g.generateTypesFile(ns, baseName); err != nil {
 		return err
@@ -105,6 +122,17 @@ func (g *Generator) generateNamespace(ns *ast.Namespace, baseName string) error 
 func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error {
 	var sb strings.Builder
 
+	name := ns.Name
+	if g.modelsOnly {
+		if g.namespaced || g.split[ns.Name] {
+			name += "_" + baseName
+		}
+		source, err := g.request.SourceMarker(filepath.Join(ns.Name, name+"Types.swift"), "//")
+		if err != nil {
+			return i18n.Errorf("Swift models_only: %w (consider namespaced)", "Swift models_only: %w（建议使用 namespaced）", err)
+		}
+		sb.WriteString(source)
+	}
 	g.printHeader(&sb)
 
 	sb.WriteString("import Foundation\n")
@@ -119,10 +147,10 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 	// Generate constants
 	if len(ns.Consts) > 0 {
 		sb.WriteString("// MARK: - Constants\n\n")
-		sb.WriteString(fmt.Sprintf("public enum %sConstants {\n", ns.Name))
+		sb.WriteString(fmt.Sprintf("public enum %sConstants {\n", name))
 		for _, c := range ns.Consts {
 			swiftType := g.toSwiftType(c.Type)
-			value := g.formatConstValue(c.Value, c.Type)
+			value := g.getDefaultValue(&ast.Field{Type: c.Type, HasDefault: true, DefaultValue: c.Value})
 			sb.WriteString(fmt.Sprintf("    public static let %s: %s = %s\n", lowerFirst(c.Name), swiftType, value))
 		}
 		sb.WriteString("}\n\n")
@@ -132,7 +160,7 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 	if len(ns.Enums) > 0 {
 		sb.WriteString("// MARK: - Enums\n\n")
 		for _, e := range ns.Enums {
-			g.generateEnum(&sb, e)
+			g.generateEnum(&sb, e, ns.Name)
 			sb.WriteString("\n")
 		}
 	}
@@ -144,7 +172,7 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 			if g.codecOnly {
 				for _, f := range s.Fields {
 					if _, ok := f.Type.(*ast.BuiltinType); !ok && g.toSwiftType(f.Type) != "Data" {
-						return fmt.Errorf("Swift codec_only supports scalar and vector<byte> fields, unsupported field %s.%s", s.Name, f.Name)
+						return i18n.Errorf("Swift codec_only supports scalar and vector<byte> fields, unsupported field %s.%s", "Swift codec_only 仅支持标量和 vector<byte>，不支持字段 %s.%s", s.Name, f.Name)
 					}
 				}
 			}
@@ -159,7 +187,6 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 		return err
 	}
 
-	name := ns.Name
 	if g.codecOnly {
 		name = baseName
 	}
@@ -218,9 +245,15 @@ func (g *Generator) printHeader(sb *strings.Builder) {
 	sb.WriteString("//\n\n")
 }
 
-func (g *Generator) generateEnum(sb *strings.Builder, e *ast.Enum) {
-	sb.WriteString(fmt.Sprintf("public enum %s: Int32, Codable, CaseIterable {\n", e.Name))
+func (g *Generator) generateEnum(sb *strings.Builder, e *ast.Enum, module string) {
+	sb.WriteString(fmt.Sprintf("public enum %s: Int32, Codable, CaseIterable {\n", g.modelName(module, e.Name)))
+	canonical := make(map[int64]string)
 	for _, m := range e.Members {
+		if name, ok := canonical[m.Value]; ok {
+			fmt.Fprintf(sb, "    public static let %s: Self = .%s\n", lowerFirst(m.Name), name)
+			continue
+		}
+		canonical[m.Value] = lowerFirst(m.Name)
 		sb.WriteString(fmt.Sprintf("    case %s = %d\n", lowerFirst(m.Name), m.Value))
 	}
 	sb.WriteString("\n")
@@ -229,6 +262,9 @@ func (g *Generator) generateEnum(sb *strings.Builder, e *ast.Enum) {
 	sb.WriteString("    public var description: String {\n")
 	sb.WriteString("        switch self {\n")
 	for _, m := range e.Members {
+		if canonical[m.Value] != lowerFirst(m.Name) {
+			continue
+		}
 		sb.WriteString(fmt.Sprintf("        case .%s: return \"%s\"\n", lowerFirst(m.Name), m.Name))
 	}
 	sb.WriteString("        }\n")
@@ -242,7 +278,7 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 	if !g.modelsOnly {
 		protocols += ", TarsSerializable"
 	}
-	fmt.Fprintf(sb, "public struct %s: %s {\n", s.Name, protocols)
+	fmt.Fprintf(sb, "public struct %s: %s {\n", g.modelName(ns.Name, s.Name), protocols)
 	if (g.modelsOnly || g.codecOnly) && len(s.Fields) == 0 {
 		sb.WriteString("    public init() {}\n")
 		if g.codecOnly {
@@ -312,7 +348,7 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 
 	// writeTo method
 	sb.WriteString("    public func writeTo(_ os: TarsOutputStream) throws {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		fieldName := lowerFirst(f.Name)
 		if !f.IsRequired {
 			condition := ""
@@ -330,7 +366,7 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 
 	// readFrom method
 	sb.WriteString("    public mutating func readFrom(_ is: TarsInputStream) throws {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		fieldName := lowerFirst(f.Name)
 		if g.codecDefault(f) {
 			fmt.Fprintf(sb, "        %s = try `is`.readOptional(tag: %d) ?? %s\n", fieldName, f.Tag, g.getDefaultValue(f))
@@ -636,6 +672,9 @@ func (g *Generator) toSwiftType(t ast.Type) string {
 	case *ast.MapType:
 		return fmt.Sprintf("[%s: %s]", g.toSwiftType(v.KeyType), g.toSwiftType(v.ValueType))
 	case *ast.CustomType:
+		if module, name, ok := strings.Cut(v.ResolvedSID, "::"); ok {
+			return g.modelName(module, name)
+		}
 		return v.TypeName_
 	}
 	return "Any"
@@ -689,10 +728,10 @@ func (g *Generator) getTypeDefault(t ast.Type) string {
 		if v.ResolvedEnum != nil && len(v.ResolvedEnum.Members) > 0 {
 			return "." + lowerFirst(v.ResolvedEnum.Members[0].Name)
 		}
-		if g.enums[v.Name] || g.enums[v.TypeName_] {
+		if v.ResolvedStruct == nil && (g.enums[v.Name] || g.enums[v.TypeName_]) {
 			return fmt.Sprintf(".%s", lowerFirst(v.TypeName_))
 		}
-		return fmt.Sprintf("%s()", v.TypeName_)
+		return fmt.Sprintf("%s()", g.toSwiftType(v))
 	}
 	return "nil"
 }

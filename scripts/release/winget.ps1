@@ -12,6 +12,7 @@ Invoke-WebRequest "$base/SHA256SUMS" -OutFile sums.txt
 Invoke-WebRequest "$base/winget.zip" -OutFile winget.zip
 $sum = (Get-FileHash winget.zip -Algorithm SHA256).Hash
 if ((Get-Content sums.txt) -notcontains "$sum  winget.zip") { throw 'Invalid WinGet archive' }
+if ($sum -ne $env:MANIFEST_SHA256) { throw 'WinGet archive differs from native verification' }
 Expand-Archive winget.zip -DestinationPath manifests
 $manifest = Get-Content manifests/TarsCloud.Tarsc.installer.yaml
 if ($manifest -notcontains "PackageVersion: $version") { throw 'Version mismatch' }

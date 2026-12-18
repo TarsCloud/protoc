@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -61,7 +62,7 @@ var packagePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Z
 func generateTup(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
 	prefix := strings.TrimSuffix(req.Option("base-package", "Com.QQ"), ".")
 	if !packagePattern.MatchString(prefix) {
-		return fmt.Errorf("invalid C# base package %q", prefix)
+		return i18n.Errorf("invalid C# base package %q", "无效的 C# 基础包 %q", prefix)
 	}
 	for _, ns := range req.Document.Namespaces {
 		dir := strings.ReplaceAll(prefix, ".", "/") + "/" + ns.Name + "/"
@@ -117,7 +118,7 @@ func generateTup(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) 
 				p("        public %s %s { get; set; }%s", tupType(f.Type), f.Name, initial)
 			}
 			p("        public override void WriteTo(Tup.Tars.TarsOutputStream output) {")
-			for _, f := range s.Fields {
+			for _, f := range s.WireFields() {
 				// Use the SimpleList overload while preserving the public List<byte> API.
 				if tupType(f.Type) == "System.Collections.Generic.List<byte>" {
 					p("            if (this.%s != null) output.Write(this.%s.ToArray(), %d);", f.Name, f.Name, f.Tag)
@@ -129,7 +130,7 @@ func generateTup(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) 
 			}
 			p("        }")
 			p("        public override void ReadFrom(Tup.Tars.TarsInputStream input) {")
-			for _, f := range s.Fields {
+			for _, f := range s.WireFields() {
 				typ := tupType(f.Type)
 				if typ == "System.Collections.Generic.List<byte>" {
 					p("            var bytes%d = input.Read((byte[])null, %d, %t);", f.Tag, f.Tag, f.IsRequired)

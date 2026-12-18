@@ -5,11 +5,26 @@ on:
       channel:
         description: Retry on the already published tag
         type: choice
-        options: [brew, winget]
+        options: [brew, winget, cnb]
         required: true
 permissions:
   contents: read
 jobs:
+  cnb:
+    if: github.ref_type == 'tag' && inputs.channel == 'cnb'
+    runs-on: ubuntu-24.04
+    environment: release
+    concurrency: tarsc-cnb-maven
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Mirror signed tarsc archives to CNB Maven
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARSC_PUBLIC_KEY: ${{ vars.TARSC_PUBLIC_KEY }}
+          CNB_MAVEN_TOKEN: ${{ secrets.CNB_MAVEN_TOKEN }}
+        run: python3 scripts/release/cnb.py
   brew:
     if: github.ref_type == 'tag' && inputs.channel == 'brew'
     runs-on: ubuntu-24.04
@@ -24,7 +39,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: bash scripts/release/tap.sh
+  verify-winget:
+    if: github.ref_type == 'tag' && inputs.channel == 'winget'
+    uses: ./.github/workflows/verify-winget.yml
+    with:
+      tag: ${{ github.ref_name }}
   winget:
+    needs: verify-winget
     permissions:
       contents: read
       deployments: write
@@ -39,4 +60,5 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/submit-winget
         with:
+          manifest_sha256: ${{ needs.verify-winget.outputs.manifest_sha256 }}
           token: ${{ secrets.WINGET_TOKEN }}

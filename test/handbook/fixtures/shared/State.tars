@@ -1,0 +1,4 @@
+module Common {
+    enum State { OPEN = 10, CLOSED = 20 };
+    struct Info { 0 require int id; 1 optional State state = CLOSED; };
+};

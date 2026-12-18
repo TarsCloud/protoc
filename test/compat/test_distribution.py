@@ -30,7 +30,7 @@ def run(*args, error=None, **extra):
 
 
 def check(tmp):
-    BASE.update(TARSC_CACHE_DIR=str(tmp/'cache'), TARSC_OFFLINE='1')
+    BASE.update(TARSC_LANG="en", TARSC_CACHE_DIR=str(tmp/'cache'), TARSC_OFFLINE='1')
     prefix = tmp/'install with spaces'
     local = ('--assets', ASSETS)
     run('resolve', error='offline:')
@@ -68,6 +68,15 @@ def check(tmp):
     manifest = tmp/'outputs.json'
     subprocess.run([exe, '--cpp_out='+str(out), '--manifest_out='+str(manifest), ROOT/'hello.tars'], check=True)
     assert (out/'hello.h').is_file() and json.loads(manifest.read_text())['files'] == [str(out/'hello.h')]
+    # Windows runners check out on D: and generate under C:. Rebuilding
+    # across volumes must retain ownership and reject a different hello.tars.
+    header = (out/'hello.h').read_bytes()
+    subprocess.run([exe, '--cpp_out='+str(out), ROOT/'hello.tars'], check=True)
+    other = tmp/'hello.tars'
+    shutil.copyfile(ROOT/'hello.tars', other)
+    conflict = subprocess.run([exe, '--cpp_out='+str(out), other], capture_output=True, env=BASE)
+    assert conflict.returncode and b'conflicting outputs' in conflict.stderr
+    assert (out/'hello.h').read_bytes() == header
     run('uninstall', *opts)
     assert not exe.exists()
     sdk = Path(run('bundle', *local, '--prefix', tmp / 'package'))
@@ -76,13 +85,14 @@ def check(tmp):
         path = sdk / name / ('tarsc.exe' if name.startswith('windows-') else 'tarsc')
         assert hashlib.sha256(path.read_bytes()).hexdigest() == asset['binary_sha256']
     run('bundle', *local, '--prefix', sdk.parent, error='fresh staging')
-    names = ['tars2cpp', 'tars2go', 'tars2py', 'tars2python', 'tars2android', 'tars2c', 'tars2cs', 'tars2oc', 'tars2node']
+    names = ['tars2cpp', 'tars2case', 'tars2go', 'tars2py', 'tars2python', 'tars2android', 'tars2c', 'tars2cs', 'tars2oc', 'tars2node']
     args = [arg for name in names for arg in ('--alias', name)]
     aliases = [exe.with_name(name + exe.suffix) for name in names]
-    aliases[1].write_bytes(b'unmanaged')
-    run('install', *opts, *args, error='tars2go')
-    assert not exe.exists() and not aliases[0].exists() and aliases[1].read_bytes() == b'unmanaged'
-    aliases[1].unlink()
+    conflict = aliases[names.index('tars2case')]
+    conflict.write_bytes(b'unmanaged')
+    run('install', *opts, *args, error=conflict.name)
+    assert not exe.exists() and not aliases[0].exists() and conflict.read_bytes() == b'unmanaged'
+    conflict.unlink()
     run('install', *opts, *args)
     for path in aliases:
         assert path.samefile(exe)
@@ -92,7 +102,7 @@ def check(tmp):
     subprocess.run([aliases[names.index('tars2android')], '--dir=' + str(tmp/'android'),
                     ROOT/'test/compat/p6/Sample.tars'], check=True)
     assert sorted(f.name for f in (tmp/'android').rglob('*.java')) == ['Detail.java', 'Msg.java', 'State.java']
-    for alias, expected in [('tars2c', 'Sample.c'), ('tars2cs', 'Com/QQ/Demo/Msg.cs'), ('tars2oc', 'DemoMsg.m')]:
+    for alias, expected in [('tars2case', 'echo.case'), ('tars2c', 'Sample.c'), ('tars2cs', 'Com/QQ/Demo/Msg.cs'), ('tars2oc', 'DemoMsg.m')]:
         subprocess.run([aliases[names.index(alias)], '--dir=' + str(tmp/alias),
                         ROOT/'test/compat/p6/Sample.tars'], check=True)
         assert (tmp/alias/expected).is_file()

@@ -14,7 +14,6 @@ package compiler
 import (
 	"archive/zip"
 	"bytes"
-	"fmt"
 	"io"
 	"os"
 	"path"
@@ -23,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 // InsertionPointPrefix is the marker token used for insertion points in generated files,
@@ -38,7 +39,8 @@ type GeneratorContext struct {
 	allowPathEscape bool
 	files           map[string][]byte
 	order           []string
-	seen            map[string]bool
+	folded          map[string]string
+	directories     map[string]string
 }
 
 // NewGeneratorContext creates a new in-memory GeneratorContext.
@@ -48,7 +50,8 @@ func NewGeneratorContext(allowPathEscape bool) *GeneratorContext {
 	return &GeneratorContext{
 		allowPathEscape: allowPathEscape,
 		files:           make(map[string][]byte),
-		seen:            make(map[string]bool),
+		folded:          make(map[string]string),
+		directories:     make(map[string]string),
 	}
 }
 
@@ -56,33 +59,33 @@ func NewGeneratorContext(allowPathEscape bool) *GeneratorContext {
 // allowPathEscape is true. Returns the slash-normalized relative path.
 func ValidateOutputPath(relPath string, allowPathEscape bool) (string, error) {
 	if strings.TrimSpace(relPath) == "" {
-		return "", fmt.Errorf("output file path cannot be empty")
+		return "", i18n.Errorf("output file path cannot be empty", "输出文件路径不能为空")
 	}
 
 	normalized := strings.ReplaceAll(relPath, "\\", "/")
 	if !allowPathEscape {
 		if strings.HasPrefix(normalized, "/") || filepath.IsAbs(relPath) {
-			return "", fmt.Errorf("output path %q must be relative (pass --unsafe_allow_out_dir_escape to override)", relPath)
+			return "", i18n.Errorf("output path %q must be relative (pass --unsafe_allow_out_dir_escape to override)", "输出路径 %q 必须是相对路径（可用 --unsafe_allow_out_dir_escape 覆盖）", relPath)
 		}
 		// Reject Windows drive letter paths like C:/foo
 		if len(normalized) >= 2 && ((normalized[0] >= 'a' && normalized[0] <= 'z') || (normalized[0] >= 'A' && normalized[0] <= 'Z')) && normalized[1] == ':' {
-			return "", fmt.Errorf("output path %q must be relative (pass --unsafe_allow_out_dir_escape to override)", relPath)
+			return "", i18n.Errorf("output path %q must be relative (pass --unsafe_allow_out_dir_escape to override)", "输出路径 %q 必须是相对路径（可用 --unsafe_allow_out_dir_escape 覆盖）", relPath)
 		}
 		for _, seg := range strings.Split(normalized, "/") {
 			if seg == ".." {
-				return "", fmt.Errorf("output path %q attempts directory traversal via '..' (pass --unsafe_allow_out_dir_escape to override)", relPath)
+				return "", i18n.Errorf("output path %q attempts directory traversal via '..' (pass --unsafe_allow_out_dir_escape to override)", "输出路径 %q 尝试通过 '..' 访问上级目录（可用 --unsafe_allow_out_dir_escape 覆盖）", relPath)
 			}
 		}
 		cleaned := path.Clean(normalized)
 		if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
-			return "", fmt.Errorf("invalid output path %q", relPath)
+			return "", i18n.Errorf("invalid output path %q", "无效的输出路径 %q", relPath)
 		}
 		return cleaned, nil
 	}
 
 	cleaned := path.Clean(normalized)
 	if cleaned == "." {
-		return "", fmt.Errorf("invalid output path %q", relPath)
+		return "", i18n.Errorf("invalid output path %q", "无效的输出路径 %q", relPath)
 	}
 	return cleaned, nil
 }
@@ -97,14 +100,30 @@ func (c *GeneratorContext) WriteFile(relPath string, data []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// Archives must also be safe to extract on case-insensitive hosts.
+	key := strings.ToLower(cleanPath)
+	if prior, ok := c.folded[key]; ok && prior != cleanPath {
+		return i18n.Errorf("conflicting outputs: %q and %q differ only in case", "输出冲突: %q 和 %q 仅大小写不同", prior, cleanPath)
+	}
+	if child, ok := c.directories[key]; ok {
+		return i18n.Errorf("output path conflict: file %q is a parent of %q", "输出路径冲突: 文件 %q 是 %q 的父路径", cleanPath, child)
+	}
+	for dir := path.Dir(key); dir != path.Dir(dir); dir = path.Dir(dir) {
+		if file, ok := c.folded[dir]; ok {
+			return i18n.Errorf("output path conflict: file %q is a parent of %q", "输出路径冲突: 文件 %q 是 %q 的父路径", file, cleanPath)
+		}
+	}
 	if prior, ok := c.files[cleanPath]; ok && !bytes.Equal(prior, data) {
-		return fmt.Errorf("conflicting outputs for %q", cleanPath)
+		return i18n.Errorf("conflicting outputs for %q", "输出文件 %q 冲突", cleanPath)
 	}
 	cp := make([]byte, len(data))
 	copy(cp, data)
 	c.files[cleanPath] = cp
-	if !c.seen[cleanPath] {
-		c.seen[cleanPath] = true
+	if _, ok := c.folded[key]; !ok {
+		c.folded[key] = cleanPath
+		for dir := path.Dir(key); dir != path.Dir(dir); dir = path.Dir(dir) {
+			c.directories[dir] = cleanPath
+		}
 		c.order = append(c.order, cleanPath)
 	}
 	return nil
@@ -130,7 +149,7 @@ func (c *GeneratorContext) OpenForInsert(relPath, insertionPoint string) (io.Wri
 		return nil, err
 	}
 	if strings.TrimSpace(insertionPoint) == "" {
-		return nil, fmt.Errorf("insertion point name cannot be empty for %q", cleanPath)
+		return nil, i18n.Errorf("insertion point name cannot be empty for %q", "%q 的插入点名称不能为空", cleanPath)
 	}
 	return &contextWriter{
 		ctx:            c,
@@ -147,7 +166,7 @@ func (c *GeneratorContext) Insert(relPath, insertionPoint string, data []byte) e
 		return err
 	}
 	if strings.TrimSpace(insertionPoint) == "" {
-		return fmt.Errorf("insertion point name cannot be empty for %q", cleanPath)
+		return i18n.Errorf("insertion point name cannot be empty for %q", "%q 的插入点名称不能为空", cleanPath)
 	}
 
 	c.mu.Lock()
@@ -155,12 +174,12 @@ func (c *GeneratorContext) Insert(relPath, insertionPoint string, data []byte) e
 
 	existing, ok := c.files[cleanPath]
 	if !ok {
-		return fmt.Errorf("cannot insert at %q: target file %q has not been generated", insertionPoint, cleanPath)
+		return i18n.Errorf("cannot insert at %q: target file %q has not been generated", "无法在 %q 插入，目标文件 %q 尚未生成", insertionPoint, cleanPath)
 	}
 
 	updated, err := spliceInsertionPoint(existing, insertionPoint, data)
 	if err != nil {
-		return fmt.Errorf("file %q: %w", cleanPath, err)
+		return i18n.Errorf("file %q: %w", "文件 %q: %w", cleanPath, err)
 	}
 	c.files[cleanPath] = updated
 	return nil
@@ -174,7 +193,7 @@ func spliceInsertionPoint(existing []byte, insertionPoint string, content []byte
 	text := string(existing)
 	idx := strings.Index(text, marker)
 	if idx < 0 {
-		return nil, fmt.Errorf("insertion point %q (%s) not found", insertionPoint, marker)
+		return nil, i18n.Errorf("insertion point %q (%s) not found", "未找到插入点 %q（%s）", insertionPoint, marker)
 	}
 
 	// Find the start of the line containing the marker.
@@ -279,7 +298,7 @@ func (c *GeneratorContext) FlushToDir(outDir string) error {
 	sort.Strings(paths)
 
 	if err := os.MkdirAll(outDir, 0755); err != nil {
-		return fmt.Errorf("create output directory %q: %w", outDir, err)
+		return i18n.Errorf("create output directory %q: %w", "创建输出目录 %q 失败: %w", outDir, err)
 	}
 
 	absOutDir, err := filepath.Abs(outDir)
@@ -299,12 +318,12 @@ func (c *GeneratorContext) FlushToDir(outDir string) error {
 		if !c.allowPathEscape {
 			relCheck, relErr := filepath.Rel(absOutDir, destPath)
 			if relErr != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
-				return fmt.Errorf("output path %q escapes output directory %q", rel, outDir)
+				return i18n.Errorf("output path %q escapes output directory %q", "输出路径 %q 超出输出目录 %q", rel, outDir)
 			}
 		}
 
 		if err := atomicWriteFile(destPath, snapshot[rel], 0644); err != nil {
-			return fmt.Errorf("write %q: %w", destPath, err)
+			return i18n.Errorf("write %q: %w", "写入 %q 失败: %w", destPath, err)
 		}
 	}
 	return nil
@@ -328,13 +347,13 @@ func (c *GeneratorContext) FlushToZip(zipPath string) error {
 	parentDir := filepath.Dir(zipPath)
 	if parentDir != "" && parentDir != "." {
 		if err := os.MkdirAll(parentDir, 0755); err != nil {
-			return fmt.Errorf("create archive directory %q: %w", parentDir, err)
+			return i18n.Errorf("create archive directory %q: %w", "创建归档目录 %q 失败: %w", parentDir, err)
 		}
 	}
 
 	tmpFile, err := os.CreateTemp(parentDir, ".tarsc-zip-*")
 	if err != nil {
-		return fmt.Errorf("create temp zip file: %w", err)
+		return i18n.Errorf("create temp zip file: %w", "创建临时 ZIP 文件失败: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 	cleanup := true
@@ -359,27 +378,27 @@ func (c *GeneratorContext) FlushToZip(zipPath string) error {
 		if err != nil {
 			_ = zw.Close()
 			_ = tmpFile.Close()
-			return fmt.Errorf("create zip entry %q: %w", rel, err)
+			return i18n.Errorf("create zip entry %q: %w", "创建 ZIP 条目 %q 失败: %w", rel, err)
 		}
 		if _, err := w.Write(snapshot[rel]); err != nil {
 			_ = zw.Close()
 			_ = tmpFile.Close()
-			return fmt.Errorf("write zip entry %q: %w", rel, err)
+			return i18n.Errorf("write zip entry %q: %w", "写入 ZIP 条目 %q 失败: %w", rel, err)
 		}
 	}
 
 	if err := zw.Close(); err != nil {
 		_ = tmpFile.Close()
-		return fmt.Errorf("finalize zip %q: %w", zipPath, err)
+		return i18n.Errorf("finalize zip %q: %w", "完成 ZIP 归档 %q 失败: %w", zipPath, err)
 	}
 	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close temp zip %q: %w", tmpPath, err)
+		return i18n.Errorf("close temp zip %q: %w", "关闭临时 ZIP 文件 %q 失败: %w", tmpPath, err)
 	}
 	if err := os.Chmod(tmpPath, 0644); err != nil {
-		return fmt.Errorf("chmod zip %q: %w", tmpPath, err)
+		return i18n.Errorf("chmod zip %q: %w", "修改 ZIP 文件 %q 权限失败: %w", tmpPath, err)
 	}
 	if err := os.Rename(tmpPath, zipPath); err != nil {
-		return fmt.Errorf("rename zip to %q: %w", zipPath, err)
+		return i18n.Errorf("rename zip to %q: %w", "重命名 ZIP 文件为 %q 失败: %w", zipPath, err)
 	}
 	cleanup = false
 	return nil
@@ -429,7 +448,7 @@ type contextWriter struct {
 
 func (w *contextWriter) Write(p []byte) (int, error) {
 	if w.closed {
-		return 0, fmt.Errorf("write to closed GeneratorContext writer for %q", w.relPath)
+		return 0, i18n.Errorf("write to closed GeneratorContext writer for %q", "无法写入已关闭的 GeneratorContext 文件 %q", w.relPath)
 	}
 	return w.buf.Write(p)
 }

@@ -14,6 +14,8 @@ package parser
 import (
 	"fmt"
 	"strings"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 // Severity classifies compiler diagnostics into errors or warnings.
@@ -174,3 +176,14 @@ func (c *ListErrorCollector) ErrWithFatalWarnings(fatalWarnings bool) error {
 	}
 	return &DiagnosticError{Diagnostics: failing}
 }
+
+type localizedCollector struct {
+	ErrorCollector
+	lang i18n.Language
+}
+
+// WithLanguage localizes parser and semantic diagnostics for a single invocation.
+func WithLanguage(c ErrorCollector, lang string) ErrorCollector {
+	return &localizedCollector{c, i18n.Language(lang)}
+}
+func (c *localizedCollector) Language() i18n.Language { return c.lang }

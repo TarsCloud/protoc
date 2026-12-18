@@ -1,0 +1,11 @@
+module Quotes {
+    const string TEXT = "\"Tars\"";
+    struct Message {
+        0 require string name = TEXT;
+        1 optional string title = "\"hello\"";
+        2 optional string left = "\"left";
+        3 optional string right = "right\"";
+        4 optional string single = "\"";
+        5 optional string slash = "\\\"";
+    };
+};

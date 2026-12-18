@@ -1,6 +1,9 @@
 name: Submit WinGet manifests
 description: Submit a release and record the Microsoft review in the originating repository
 inputs:
+  manifest_sha256:
+    description: SHA-256 of the archive verified on both native architectures
+    required: true
   token:
     description: GitHub token for WinGet Create
     required: true
@@ -11,6 +14,7 @@ runs:
       id: submit
       shell: pwsh
       env:
+        MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
         WINGET_CREATE_GITHUB_TOKEN: ${{ inputs.token }}
       run: ./scripts/release/winget.ps1
     - name: Record the upstream PR or report submission failure

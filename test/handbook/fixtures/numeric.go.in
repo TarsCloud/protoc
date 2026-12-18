@@ -1,0 +1,24 @@
+package main
+
+import (
+	"example.com/hello/gen/numeric"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+	"math"
+)
+
+func main() {
+	var values, decoded numeric.Values
+	values.ResetDefault()
+	numbers := codec.NewBuffer()
+	if err := values.WriteTo(numbers); err != nil {
+		panic(err)
+	}
+	if err := decoded.ReadFrom(codec.NewReader(numbers.ToBytes())); err != nil {
+		panic(err)
+	}
+	if values != decoded || values.Largest != math.MaxFloat32 || values.Smallest != math.SmallestNonzeroFloat32 ||
+		values.Big != math.MaxFloat64 || values.Tiny != math.SmallestNonzeroFloat64 || values.N != 42 ||
+		values.Low != math.MinInt32 || values.High != math.MaxInt32 {
+		panic(decoded)
+	}
+}

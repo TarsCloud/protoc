@@ -57,14 +57,21 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 // Preserve the single-file layout and the public Servant/Proxy names while
 // using the same phptars metadata and RPC implementation as Composer.
 func standalone(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
-	for _, ns := range req.Document.Namespaces {
+	for _, ns := range req.Document.MergedNamespaces() {
 		ns, err := req.ResolvedNamespace(ns)
 		if err != nil {
 			return err
 		}
 		b := binding{ns: ns.Name, servant: ns.Name, standalone: true}
 		var out strings.Builder
-		fmt.Fprintf(&out, "<?php\nnamespace %s;\n", ns.Name)
+		marker, err := req.SourceMarker(path.Join(ns.Name, req.BaseName+".php"), "<?php //")
+		if err != nil {
+			return err
+		}
+		if marker == "" {
+			marker = "<?php\n"
+		}
+		fmt.Fprintf(&out, "%snamespace %s;\n", marker, ns.Name)
 		if len(ns.Interfaces) > 0 {
 			out.WriteString(clientImports)
 		}

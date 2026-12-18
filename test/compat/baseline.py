@@ -76,7 +76,8 @@ def replay(work, temp, candidate, cpp_tool, report):
         print(f'{lang}: {len(inputs)} IDLs, {len(before)} reference, {len(after)} candidate, {len(changes)} changed')
         if len(before) != expected or before.keys() != after.keys():
             failed.append(lang)
-        # Only allow reviewed Java optional fields and the Rust typed push callback.
+        # Pin complete bytes, including ownership headers, Java optional fields,
+        # Rust typed push callbacks and zero-valued enum defaults.
         pins = {'java': 'java-optional-sha256.json', 'rust': 'rust-push-sha256.json'}
         if lang in pins:
             reviewed = json.loads((HERE / pins[lang]).read_text())

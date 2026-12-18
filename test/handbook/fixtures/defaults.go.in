@@ -1,0 +1,55 @@
+package main
+
+import (
+	"encoding/hex"
+
+	"example.com/hello/gen/edge"
+	"example.com/hello/gen/quotes"
+	"example.com/hello/gen/sample"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+)
+
+func main() {
+	var job edge.Job
+	job.ResetDefault()
+	if job.Id != 8 || job.Count != 8 || job.Status != 20 || job.NextState != 20 || job.Initial != 10 {
+		panic(job)
+	}
+	for _, tc := range []struct {
+		data []byte
+		want edge.State
+	}{
+		{[]byte{0, 7}, 20}, {[]byte{0, 7, 0x1c}, 0}, {[]byte{0, 7, 0x10, 77}, 77},
+	} {
+		if err := job.ReadFrom(codec.NewReader(tc.data)); err != nil {
+			panic(err)
+		}
+		if job.Id != 7 || job.Status != tc.want || job.ImplicitState != 0 {
+			panic(job)
+		}
+	}
+	var m quotes.Message
+	m.ResetDefault()
+	buf := codec.NewBuffer()
+	if err := m.WriteBlock(buf, 1); err != nil || hex.EncodeToString(buf.ToBytes()) != "1a06062254617273220b" {
+		panic(m)
+	}
+	var a, b sample.Settings
+	a.ResetDefault()
+	if a.Id != 9007199254740993 || a.Flag != 42 || a.Label != "你好\n\"Tars\"\\demo\t!" || a.Limit != 20 || !a.Enabled || a.Rate != 1.25 || a.Cost != 2.5 || a.Note != "" {
+		panic(a)
+	}
+	for _, limit := range []int32{20, 0} {
+		a.Limit = limit
+		buf := codec.NewBuffer()
+		if err := a.WriteTo(buf); err != nil {
+			panic(err)
+		}
+		if err := b.ReadFrom(codec.NewReader(buf.ToBytes())); err != nil {
+			panic(err)
+		}
+		if a != b {
+			panic(b)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
@@ -40,7 +41,8 @@ module DemoApp
 	interface DemoService
 	{
 		int echo(Payload req, out Payload rsp);
-		void notify(int seq);
+		void notify(routekey int seq);
+        void routed(routekey string keyValue);
 	};
 };
 `
@@ -84,6 +86,12 @@ module DemoApp
 		`class DemoService : public tars::Servant`,
 		`int onDispatch(tars::TarsCurrentPtr _current, vector<char> &_sResponseBuffer)`,
 		`UniAttribute<tars::BufferWriterVector, tars::BufferReader> _tarsAttr_;`,
+	}
+	for _, value := range []string{"keyValue", "tars::TC_Common::tostr(seq)"} {
+		stmt := "_mStatus[tars::ServantProxy::STATUS_GRID_KEY] = " + value + ";"
+		if n := strings.Count(code, stmt); n != 4 {
+			t.Errorf("expected route key on synchronous, async, promise and coroutine paths, got %d copies of %s", n, stmt)
+		}
 	}
 	for _, want := range mustContain {
 		if !strings.Contains(code, want) {
@@ -160,5 +168,20 @@ module SecondNs {
 	}
 	if strings.Contains(code, "status.resetDefautlt()") {
 		t.Errorf("included enum status must not call .resetDefautlt()")
+	}
+}
+
+func TestLegacyProtocolHeaderGuard(t *testing.T) {
+	for _, tc := range []struct{ module, base, guard string }{
+		{"tars", "BaseF", "__BASEF_H_"},
+		{"tars", "EndpointF", "__ENDPOINTF_H_"},
+		{"App", "BaseF", "TARSC_CPP_"},
+		{"tars", "User", "TARSC_CPP_"},
+	} {
+		doc := &ast.Document{Namespaces: []*ast.Namespace{{Name: tc.module}}}
+		header := NewGenerator("").GenerateCode(doc, tc.base)
+		if !strings.Contains(header, "#ifndef "+tc.guard) || !strings.Contains(header, "#define "+tc.guard) {
+			t.Errorf("wrong guard for %s/%s: expected %s", tc.module, tc.base, tc.guard)
+		}
 	}
 }

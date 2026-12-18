@@ -2,6 +2,27 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
+## 1.1.2 (2026-12-18)
+
+- Compiler, legacy and installation commands select Chinese or English from the locale. Override with `--lang=en|zh` or `TARSC_LANG`. Generated files and machine-readable output stay unchanged.
+- Added native locale and byte-for-byte generation checks for all 14 generators on Windows, macOS and Linux. Handbook checks accept both version labels.
+
+## 1.1.1 (2026-12-18)
+
+- Share a version banner and contact email across language tools, `tars2case` and `tarsmerge`. The `tars2case --version` command now prints the full banner.
+- Publish signed packages to CNB Maven and use it by default in new installers. Existing v1.1.0 locks remain valid.
+- Expand cross-platform, SDK and handbook regression coverage.
+
+## 1.1.0 (2026-12-17)
+
+- Keep built-in C++ protocol header guards compatible with existing TarsCpp SDKs.
+- Fixed generation across Windows drives while retaining source ownership checks. Rust enums now default to zero when no IDL default is specified.
+- Ported `tars2case` to Go. Keep using the original command or run `tarsc case` or `tarsc --compat=tars2case` for JSON and web output.
+- Improved multi-file builds, nested response files, dependency lists and descriptor sets. Check names, output paths and source ownership before overwriting generated files.
+- Fixed cross-file references, defaults and identifiers across language generators. C++ proxies forward `routekey` in request status, and `pb2tarscpp` writes through the Protobuf generator context.
+- Added [developer handbook regression tests](test/handbook/README.md) and expanded C# codec and Python response packet coverage.
+- Added live Homebrew and APT installation checks and detection of unsigned WinGet contributor agreements.
+
 ## 1.0.0
 
 - [Installation guide](docs/release.md) for seven host packages, Homebrew, APT and WinGet.

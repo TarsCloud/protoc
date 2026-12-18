@@ -1,0 +1,7 @@
+module Limits {
+    const long MINIMUM = -9223372036854775808;
+    struct Item {
+        0 require long id = MINIMUM;
+        1 optional long low = -9223372036854775808;
+    };
+};

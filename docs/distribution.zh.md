@@ -40,7 +40,7 @@ bash build.sh dist
 
 1. 指定 TARSC_EXECUTABLE 或兼容变量 TARSC_BIN 时必须指向同一个匹配程序。错误直接终止。
 2. 依次查找 PATH 和缓存。缓存默认在 ~/.tars/versions，可用 TARSC_CACHE_DIR 覆盖，按版本、平台和程序摘要隔离。
-3. 缺包时优先读取 --assets。设置 TARSC_OFFLINE=1 禁止下载。联网模式从 TARSC_MIRROR 下的 v版本号/文件名获取，默认根地址为 GitHub 的 TarsCloud/protoc Releases 下载目录。镜像不得改变锁定的摘要。损坏时检查锁和包是否同批次，校验失败不会将文件写入缓存。
+3. 缺包时优先读取 --assets。设置 TARSC_OFFLINE=1 禁止下载。联网默认从 CNB Maven 下载。设置 TARSC_MIRROR 后改从镜像下的 v版本号/文件名获取。镜像不得改变锁定的摘要。损坏时检查锁和包是否同批次，校验失败不会将文件写入缓存。
 
 ## CLI 和兼容范围
 
@@ -57,7 +57,7 @@ bash build.sh dist
 
 开发候选。维护者从编译器根目录执行 `bash build.sh dist`。在同一可信发行渠道提供 tarsc-sdk.tar.gz、tarsc-sdk.sha256、各平台 ZIP、锁文件、宿主机程序。校验整个 SDK 归档后再解包，其中包含构建时执行的 CMake 和 Node 脚本。普通用户升级到已经集成 SDK 的语言包后可保留原命令，无需设置环境变量。没有集成 SDK 的历史版本保持原行为。
 
-以下命令在临时目录演示两种独立操作。第一种从已校验的 ZIP 组装 SDK，第二种安装固定版本的命令。安装时可以重复指定 --alias，可选名称为 tars2cpp、tars2go、tars2node、tars2c、tars2cs、tars2oc、tars2android、tarsmerge、tars2py 和 tars2python。仅在新前缀安装。安装器遇到冲突会保留已有文件，撤销本次已创建的链接。卸载时检查记录、程序摘要及链接归属。
+以下命令在临时目录演示两种独立操作。第一种从已校验的 ZIP 组装 SDK，第二种安装固定版本的命令。安装时可以重复指定 --alias，可选名称为 tars2cpp、tars2go、tars2node、tars2c、tars2cs、tars2oc、tars2android、tars2case、tarsmerge、tars2py 和 tars2python。仅在新前缀安装。安装器遇到冲突会保留已有文件，撤销本次已创建的链接。卸载时检查记录、程序摘要及链接归属。
 
 ```bash
 set -e
@@ -100,7 +100,7 @@ tarsc update-lock --lock ./tarsc.lock
 
 以上版本为示例。发布方通过可信渠道提供 Ed25519 公钥。构建时设置 TARSC_PUBLIC_KEY 可将 32 字节公钥的十六进制值嵌入程序，运行时同名变量可指定企业公钥。未配置密钥会拒绝在线更新。签名只在受控发布环境执行，私钥种子文件包含 32 字节的十六进制值。执行 `go run ./cmd/sign-lock dist/tarsc.lock < /secure/seed.hex` 生成原始签名 tarsc.lock.sig 并打印对应公钥，须与预置公钥核对。不要将私钥放入仓库或产物。
 
-默认从 GitHub Releases 的 latest/download 获取锁和签名，从 download/vVERSION 获取版本文件。私有镜像配置 TARSC_MIRROR，在根目录下提供 latest/{tarsc.lock,tarsc.lock.sig} 和 vVERSION/{tarsc.lock,tarsc.lock.sig,各平台 ZIP}。签名覆盖锁文件原始字节，锁中包含压缩包和程序的 SHA256。校验失败不会切换当前版本。
+默认从 [CNB Maven](release.zh.md#cnb-maven-镜像) 的元数据中选取最高稳定版本，按版本下载锁、签名和 ZIP。私有镜像配置 TARSC_MIRROR，在根目录下提供 latest/{tarsc.lock,tarsc.lock.sig} 和 vVERSION/{tarsc.lock,tarsc.lock.sig,各平台 ZIP}。签名覆盖锁文件原始字节，锁中包含压缩包和程序的 SHA256。校验失败不会切换当前版本。
 
 ### 签名发布
 

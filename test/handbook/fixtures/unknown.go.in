@@ -1,0 +1,21 @@
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/TarsCloud/TarsGo/tars"
+	"github.com/TarsCloud/TarsGo/tars/protocol/res/requestf"
+)
+
+func main() {
+	comm := tars.NewCommunicator()
+	for _, test := range []struct{ obj, method string }{{"MissingObj", "hello"}, {"HelloObj", "missingMethod"}} {
+		client := tars.NewServantProxy(comm, "TestApp.HelloServer."+test.obj+"@tcp -h 127.0.0.1 -p 10000")
+		client.TarsSetTimeout(1200)
+		if err := client.TarsInvoke(context.Background(), 0, test.method, nil, nil, nil, new(requestf.ResponsePacket)); err == nil {
+			panic("unexpected success for " + test.obj + "." + test.method)
+		}
+	}
+	fmt.Println("unknown routes rejected")
+}

@@ -1,0 +1,5 @@
+module QA {
+enum Mode { A,B };
+struct S { 1 require bool ok; 3 optional string text="你好"; 4 optional int i=42; 5 optional Mode m=B; 6 optional double d; };
+interface Check {void ping(); S go(unsigned byte b, unsigned short sh, unsigned int n, float f, double d, bool flag, out S reply, vector<S> rows, map<int,Mode> m);};
+};

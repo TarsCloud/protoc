@@ -1,0 +1,4 @@
+module Aliases {
+    enum Phase { OLD = 1, NEW = OLD, ALSO = 1, DONE };
+    struct Record { 0 require Phase stage = NEW; };
+};

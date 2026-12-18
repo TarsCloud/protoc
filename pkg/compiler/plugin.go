@@ -14,11 +14,12 @@ package compiler
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 // PluginPrefix is the executable naming convention for auto-discovered external plugins
@@ -94,7 +95,7 @@ func LookupPlugin(lang string, explicitPlugins map[string]string) (string, error
 	binName := PluginPrefix + key
 	resolved, err := exec.LookPath(binName)
 	if err != nil {
-		return "", fmt.Errorf("plugin %q not found in PATH (or via --plugin=%s=<path>): %w", binName, key, err)
+		return "", i18n.Errorf("plugin %q not found in PATH (or via --plugin=%s=<path>): %w", "未在 PATH 中找到插件 %q（可通过 --plugin=%s=<path> 指定）: %w", binName, key, err)
 	}
 	return resolved, nil
 }
@@ -104,13 +105,13 @@ func LookupPlugin(lang string, explicitPlugins map[string]string) (string, error
 func ParsePluginFlag(spec string) (name string, execPath string, err error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
-		return "", "", fmt.Errorf("empty --plugin specification")
+		return "", "", i18n.Errorf("empty --plugin specification", "--plugin 参数为空")
 	}
 	if eq := strings.IndexByte(spec, '='); eq >= 0 {
 		rawName := strings.TrimSpace(spec[:eq])
 		execPath = strings.TrimSpace(spec[eq+1:])
 		if rawName == "" || execPath == "" {
-			return "", "", fmt.Errorf("invalid --plugin specification %q (expected name=path)", spec)
+			return "", "", i18n.Errorf("invalid --plugin specification %q (expected name=path)", "--plugin 参数 %q 无效（应为 name=path）", spec)
 		}
 		name = strings.ToLower(strings.TrimPrefix(rawName, PluginPrefix))
 		return name, execPath, nil
@@ -122,7 +123,7 @@ func ParsePluginFlag(spec string) (name string, execPath string, err error) {
 	base = strings.TrimSuffix(base, filepath.Ext(base))
 	lower := strings.ToLower(base)
 	if !strings.HasPrefix(lower, PluginPrefix) || len(lower) <= len(PluginPrefix) {
-		return "", "", fmt.Errorf("cannot infer plugin name from %q; use --plugin=<name>=<path>", spec)
+		return "", "", i18n.Errorf("cannot infer plugin name from %q; use --plugin=<name>=<path>", "无法从 %q 推断插件名，请使用 --plugin=<name>=<path>", spec)
 	}
 	name = strings.TrimPrefix(lower, PluginPrefix)
 	return name, execPath, nil
@@ -132,15 +133,15 @@ func ParsePluginFlag(spec string) (name string, execPath string, err error) {
 // (Go's os/exec pumps stdin, stdout, and stderr concurrently in separate goroutines).
 func RunPlugin(pluginPath string, req *CodeGeneratorRequest) (*CodeGeneratorResponse, error) {
 	if pluginPath == "" {
-		return nil, fmt.Errorf("empty plugin executable path")
+		return nil, i18n.Errorf("empty plugin executable path", "插件可执行文件路径为空")
 	}
 	if req == nil {
-		return nil, fmt.Errorf("nil CodeGeneratorRequest")
+		return nil, i18n.Errorf("nil CodeGeneratorRequest", "CodeGeneratorRequest 为空")
 	}
 
 	reqBytes, err := json.Marshal(req)
 	if err != nil {
-		return nil, fmt.Errorf("marshal CodeGeneratorRequest: %w", err)
+		return nil, i18n.Errorf("marshal CodeGeneratorRequest: %w", "序列化 CodeGeneratorRequest 失败: %w", err)
 	}
 
 	cmd := exec.Command(pluginPath)
@@ -152,21 +153,21 @@ func RunPlugin(pluginPath string, req *CodeGeneratorRequest) (*CodeGeneratorResp
 	if err := cmd.Run(); err != nil {
 		errMsg := strings.TrimSpace(stderr.String())
 		if errMsg != "" {
-			return nil, fmt.Errorf("plugin %q failed: %w\n%s", pluginPath, err, errMsg)
+			return nil, i18n.Errorf("plugin %q failed: %w\n%s", "插件 %q 执行失败: %w\\n%s", pluginPath, err, errMsg)
 		}
-		return nil, fmt.Errorf("plugin %q failed: %w", pluginPath, err)
+		return nil, i18n.Errorf("plugin %q failed: %w", "插件 %q 执行失败: %w", pluginPath, err)
 	}
 
 	if stdout.Len() == 0 {
-		return nil, fmt.Errorf("plugin %q returned empty stdout", pluginPath)
+		return nil, i18n.Errorf("plugin %q returned empty stdout", "插件 %q 的标准输出为空", pluginPath)
 	}
 
 	var resp CodeGeneratorResponse
 	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
-		return nil, fmt.Errorf("plugin %q returned invalid JSON response: %w", pluginPath, err)
+		return nil, i18n.Errorf("plugin %q returned invalid JSON response: %w", "插件 %q 返回了无效的 JSON 响应: %w", pluginPath, err)
 	}
 	if resp.Error != "" {
-		return &resp, fmt.Errorf("plugin %q reported error: %s", pluginPath, resp.Error)
+		return &resp, i18n.Errorf("plugin %q reported error: %s", "插件 %q 报错: %s", pluginPath, resp.Error)
 	}
 	return &resp, nil
 }

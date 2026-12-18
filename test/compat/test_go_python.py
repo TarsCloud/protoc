@@ -1,4 +1,5 @@
 """Exercise the TarsGo launcher and installed TarsPython wheel in temporary projects."""
+import argparse
 import contextlib
 import os
 from pathlib import Path
@@ -165,11 +166,15 @@ def python_test(work):
     run(example, sys.executable, "-c", """
 from Test.Hello import DataItem, TestReq, HelloPrxCallback
 from types import SimpleNamespace
+from tars.codec.packet import RequestPacket, ResponsePacket
 class Failed(HelloPrxCallback):
     def callback_test_exception(self, code):
         self.code = code
 callback = Failed()
-callback.onDispatch(SimpleNamespace(request=SimpleNamespace(sFuncName="test"), response=SimpleNamespace(iRet=-3)))
+request, response = RequestPacket(), ResponsePacket()
+request.sFuncName = "test"
+response.iRet = -3
+callback.onDispatch(SimpleNamespace(request=request, response=response))
 assert callback.code == -3
 req = TestReq()
 req.a = 0
@@ -213,11 +218,16 @@ assert done.wait(8), "missing exception callback"
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--language", choices=["go", "python"])
+    args = parser.parse_args()
     if os.getenv("TARSC_TEST_GO_MODULE"):
         if os.getenv("P7_MIXED") == "1" or os.getenv("TARSC_EXECUTABLE") or os.getenv("TARSC_BIN"):
             raise SystemExit("Test the packaged defaults without mixed mode or overrides")
     elif not os.environ.get("TARSC_EXECUTABLE"):
         raise SystemExit("Set TARSC_EXECUTABLE to the absolute P4 compiler path")
     with tempfile.TemporaryDirectory() as tmp:
-        go_test(Path(tmp))
-        python_test(Path(tmp))
+        if args.language != "python":
+            go_test(Path(tmp))
+        if args.language != "go":
+            python_test(Path(tmp))

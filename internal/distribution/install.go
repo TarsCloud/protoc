@@ -2,10 +2,10 @@ package distribution
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 type receipt struct {
@@ -21,7 +21,7 @@ func same(a, b string) bool {
 
 func validAlias(name string) bool {
 	switch name {
-	case "tarsmerge", "tars2cpp", "tars2node", "tars2android", "tars2c", "tars2cs", "tars2oc", "tars2py", "tars2python", "tars2go":
+	case "tars2case", "tarsmerge", "tars2cpp", "tars2node", "tars2android", "tars2c", "tars2cs", "tars2oc", "tars2py", "tars2python", "tars2go":
 		return true
 	}
 	return false
@@ -33,7 +33,7 @@ func targets(dir string, aliases []string) ([]string, error) {
 	seen := make(map[string]bool)
 	for _, name := range aliases {
 		if !validAlias(name) {
-			return nil, errors.New("invalid alias in installation receipt")
+			return nil, i18n.Errorf("invalid alias in installation receipt", "安装记录中的别名无效")
 		}
 		if !seen[name] {
 			files = append(files, filepath.Join(dir, name+filepath.Ext(exe)))
@@ -62,7 +62,7 @@ func install(dir, src, expected string, aliases []string) error {
 		return err
 	}
 	if Sum(data) != expected {
-		return errors.New("installed compiler SHA256 mismatch")
+		return i18n.Errorf("installed compiler SHA256 mismatch", "已安装的编译器 SHA256 不匹配")
 	}
 	if err = os.WriteFile(stage, data, 0755); err != nil {
 		return err
@@ -102,7 +102,7 @@ func regular(path string) bool {
 func uninstall(dir, expected string) error {
 	marker := filepath.Join(dir, ".tarsc-installed")
 	if !regular(marker) {
-		return fmt.Errorf("unmanaged installation: %s", dir)
+		return i18n.Errorf("unmanaged installation: %s", "未受管理的安装: %s", dir)
 	}
 	raw, err := os.ReadFile(marker)
 	if err != nil {
@@ -113,7 +113,7 @@ func uninstall(dir, expected string) error {
 	if record.SHA != expected {
 		record = receipt{}
 		if json.Unmarshal(raw, &record) != nil || record.SHA != expected {
-			return fmt.Errorf("wrong lock or invalid receipt: %s", marker)
+			return i18n.Errorf("wrong lock or invalid receipt: %s", "锁文件不匹配或安装记录无效: %s", marker)
 		}
 	}
 	files, err := targets(dir, record.Aliases)
@@ -121,11 +121,11 @@ func uninstall(dir, expected string) error {
 		return err
 	}
 	if !matches(files[0], expected) {
-		return fmt.Errorf("unmanaged or modified compiler: %s", files[0])
+		return i18n.Errorf("unmanaged or modified compiler: %s", "编译器未受管理或已修改: %s", files[0])
 	}
 	for _, path := range files {
 		if !regular(path) || !same(files[0], path) {
-			return fmt.Errorf("unmanaged or modified compiler or alias: %s", path)
+			return i18n.Errorf("unmanaged or modified compiler or alias: %s", "编译器或别名未受管理或已修改: %s", path)
 		}
 	}
 	for i := len(files) - 1; i >= 0; i-- {

@@ -1,0 +1,45 @@
+package main
+
+import (
+	"bytes"
+	"example.com/hello/gen/go/wire"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+	"os"
+	"reflect"
+)
+
+func main() {
+	for i, packet := range []wire.Packet{
+		{Seq: 9223372036854775807, Item: wire.Item{Id: 42, Name: "小林 🌏\n\""}, Tags: []string{"a", "b", "a"}, Attrs: map[string]string{"one": "一", "two": "二"}},
+		{Seq: -9223372036854775808, Item: wire.Item{Id: 7}, Tags: []string{}, Attrs: map[string]string{}},
+	} {
+		buf := codec.NewBuffer()
+		if err := packet.WriteTo(buf); err != nil {
+			panic(err)
+		}
+		path := []string{"full", "empty"}[i]
+		if err := os.WriteFile(path+".go.bin", buf.ToBytes(), 0600); err != nil {
+			panic(err)
+		}
+		data, err := os.ReadFile(path + ".node.bin")
+		if err != nil {
+			panic(err)
+		}
+		var got wire.Packet
+		if err = got.ReadFrom(codec.NewReader(data)); err != nil {
+			panic(err)
+		}
+		if got.Seq != packet.Seq || got.Item != packet.Item || len(got.Tags) != len(packet.Tags) || len(got.Attrs) != len(packet.Attrs) || (i == 0 && (!reflect.DeepEqual(packet.Tags, got.Tags) || !reflect.DeepEqual(packet.Attrs, got.Attrs))) {
+			panic(got)
+		}
+	}
+	var item wire.Item
+	if item.ReadFrom(codec.NewReader([]byte{0x16, 0})) == nil {
+		panic("missing id")
+	}
+	buf := codec.NewBuffer()
+	item = wire.Item{Id: 42, Name: "Tars"}
+	if err := item.WriteTo(buf); err != nil || !bytes.Equal(buf.ToBytes(), []byte{0x16, 4, 'T', 'a', 'r', 's', 0x20, 42}) {
+		panic(buf.ToBytes())
+	}
+}

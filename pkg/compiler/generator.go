@@ -16,13 +16,15 @@
 package compiler
 
 import (
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 )
 
@@ -52,6 +54,8 @@ type CodeGenerator interface {
 type GenerateRequest struct {
 	// OutputTarget allows a generator to preserve existing package metadata.
 	OutputTarget string
+	Language     string
+	PrimaryFiles []*FileDescriptor // explicit inputs for this generation batch
 	// FileName is the canonical or virtual path of the input .tars file.
 	FileName string
 	// BaseName is the file stem without directory or extension.
@@ -160,7 +164,7 @@ func WriteFileMap(ctx *GeneratorContext, files map[string][]byte) error {
 func RunDirGeneratorIntoContext(ctx *GeneratorContext, fn func(tmpDir string) error) error {
 	tmpDir, err := os.MkdirTemp("", "tarsc-gen-*")
 	if err != nil {
-		return fmt.Errorf("create staging dir: %w", err)
+		return i18n.Errorf("create staging dir: %w", "创建暂存目录失败: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
 
@@ -219,7 +223,7 @@ func (f *FuncGenerator) SupportedFeatures() uint64 {
 }
 func (f *FuncGenerator) Generate(req *GenerateRequest, ctx *GeneratorContext) error {
 	if f.GenerateFunc == nil {
-		return fmt.Errorf("generator %q has no GenerateFunc", f.LangName)
+		return i18n.Errorf("generator %q has no GenerateFunc", "生成器 %q 缺少 GenerateFunc", f.LangName)
 	}
 	return f.GenerateFunc(req, ctx)
 }
@@ -230,21 +234,26 @@ func (r *GenerateRequest) ResolveLiteral(namespace, value string) (string, error
 	if r.Pool == nil {
 		return value, nil
 	}
-	seen := make(map[*ast.Const]bool)
-	for {
-		c := r.Pool.lookupConst(r.File, namespace, value)
-		if c == nil {
-			return value, nil
-		}
-		if seen[c] {
-			return "", fmt.Errorf("cyclic constant reference %s in %s", value, namespace)
-		}
-		seen[c] = true
-		if ns, _, ok := strings.Cut(value, "::"); ok {
-			namespace = ns
-		}
-		value = c.Value
+	return r.Pool.resolveLiteral(r.File, namespace, value)
+}
+
+// ResolveDefault normalizes enum names and integer-to-floating conversions.
+func (r *GenerateRequest) ResolveDefault(ns string, t ast.Type, raw string) (string, error) {
+	value, err := r.ResolveLiteral(ns, raw)
+	if err != nil {
+		return "", err
 	}
+	if b, ok := t.(*ast.BuiltinType); ok && (b.Kind == ast.KindFloat || b.Kind == ast.KindDouble) {
+		return decimalFloatInput(value), nil
+	}
+	if ct, ok := t.(*ast.CustomType); ok && ct.ResolvedEnum != nil {
+		name := enumDefaultName(ct.ResolvedEnum, value)
+		if name == "" {
+			return "", i18n.Errorf("invalid default %q for %s", "默认值 %q 对 %s 无效", value, ct.ResolvedSID)
+		}
+		return name, nil
+	}
+	return value, nil
 }
 
 // ResolvedNamespace gives generators a private view of literal values without
@@ -253,7 +262,7 @@ func (r *GenerateRequest) ResolvedNamespace(ns *ast.Namespace) (*ast.Namespace, 
 	out := *ns
 	out.Consts = nil
 	for _, c := range ns.Consts {
-		value, err := r.ResolveLiteral(ns.Name, c.Value)
+		value, err := r.ResolveDefault(ns.Name, c.Type, c.Value)
 		if err != nil {
 			return nil, err
 		}
@@ -268,7 +277,7 @@ func (r *GenerateRequest) ResolvedNamespace(ns *ast.Namespace) (*ast.Namespace, 
 		for _, f := range s.Fields {
 			field := *f
 			if f.HasDefault {
-				value, err := r.ResolveLiteral(ns.Name, f.DefaultValue)
+				value, err := r.ResolveDefault(ns.Name, f.Type, f.DefaultValue)
 				if err != nil {
 					return nil, err
 				}
@@ -280,3 +289,62 @@ func (r *GenerateRequest) ResolvedNamespace(ns *ast.Namespace) (*ast.Namespace, 
 	}
 	return &out, nil
 }
+
+// ResolvedDocument isolates literal substitution from other output directives.
+// The lexer has already decoded escapes inside the enclosing quotes. Backends
+// with their own literal formatters (e.g. Kotlin) must see the raw contents.
+func (r *GenerateRequest) ResolvedDocument(quoteStrings bool) (*ast.Document, error) {
+	doc := *r.Document
+	doc.Namespaces = nil
+	for _, ns := range r.Document.Namespaces {
+		n, err := r.ResolvedNamespace(ns)
+		if err != nil {
+			return nil, err
+		}
+		if quoteStrings {
+			for _, c := range n.Consts {
+				c.Value = quoteLiteral(c.Type, c.Value)
+			}
+			for _, s := range n.Structs {
+				for _, f := range s.Fields {
+					if f.HasDefault {
+						f.DefaultValue = quoteLiteral(f.Type, f.DefaultValue)
+					}
+				}
+			}
+		}
+		doc.Namespaces = append(doc.Namespaces, n)
+	}
+	return &doc, nil
+}
+
+func quoteLiteral(t ast.Type, raw string) string {
+	if b, ok := t.(*ast.BuiltinType); ok && b.Kind == ast.KindString && len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		return strconv.Quote(raw[1 : len(raw)-1])
+	}
+	return raw
+}
+
+// ValidateFileIdentifiers checks stems used verbatim as imports or header
+// guards, including files referenced but not selected for generation.
+func (r *GenerateRequest) ValidateFileIdentifiers(language string) error {
+	check := func(stem string) error {
+		if !fileIdentifier.MatchString(stem) || language == "Python" && stem == "__init__" {
+			return i18n.Errorf("invalid %s IDL basename %q: use an identifier such as OrderTypes and update includes", "%s IDL 文件名 %q 无效，请使用 OrderTypes 之类的标识符并更新包含路径", language, stem)
+		}
+		return nil
+	}
+	if err := check(r.BaseName); err != nil {
+		return err
+	}
+	if r.File != nil {
+		for _, dep := range r.File.TransitiveDeps {
+			if err := check(strings.TrimSuffix(filepath.Base(dep.Name), filepath.Ext(dep.Name))); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var fileIdentifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)

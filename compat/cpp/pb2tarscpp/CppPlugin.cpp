@@ -3,10 +3,11 @@
 // This is a Proto2 compiler plugin.  See net/proto2/compiler/proto/plugin.proto
 // and net/proto2/compiler/public/plugin.h for more information on plugins.
 
-#include <iostream>
+#include <memory>
 
 #include <google/protobuf/compiler/plugin.h>
-#include <google/protobuf/compiler/plugin.pb.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
 #include <google/protobuf/descriptor.h>
 
 #include "CppPlugin.h"
@@ -39,26 +40,16 @@ bool CppTarsGenerator::Generate(const google::protobuf::FileDescriptor *file,
 
     content += _GenNamespaceEnd(file->package());
 
-    // gen response to parent
-    const std::string& outputFile = ProtoFileBaseName(file->name()) + ".tars.h";
-    std::string output = _GenResponse(outputFile, content);
-    std::cout << output;
-
+    // PluginMain owns stdout and serializes a single response for all files.
+    const std::string outputFile = ProtoFileBaseName(file->name()) + ".tars.h";
+    std::unique_ptr<google::protobuf::io::ZeroCopyOutputStream> stream(context->Open(outputFile));
+    google::protobuf::io::CodedOutputStream output(stream.get());
+    output.WriteString(content);
+    if (output.HadError()) {
+        *error = "Cannot write " + outputFile;
+        return false;
+    }
     return true;
-}
-    
-std::string
-CppTarsGenerator::_GenResponse(const std::string& filename,
-                               const std::string& content) {
-    google::protobuf::compiler::CodeGeneratorResponse response;
-    auto f = response.add_file();
-    f->set_name(filename);
-    f->set_content(content);
-
-    // output to parent
-    std::string outbytes;
-    response.SerializeToString(&outbytes);
-    return outbytes;
 }
 
 bool CppTarsGenerator::_CheckFile(const google::protobuf::FileDescriptor* file,

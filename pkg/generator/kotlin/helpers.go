@@ -403,6 +403,9 @@ func (g *Generator) isCustomType(t ast.Type) bool {
 
 func (g *Generator) isEnum(ns *ast.Namespace, t ast.Type) bool {
 	ct, ok := t.(*ast.CustomType)
+	if ok && ct.ResolvedEnum != nil {
+		return true
+	}
 	if !ok {
 		return false
 	}
@@ -653,8 +656,7 @@ func (g *Generator) formatLiteralValue(ns *ast.Namespace, t ast.Type, value stri
 		case ast.KindInt:
 			return value
 		case ast.KindLong:
-			trimmed := strings.TrimRight(value, "lL")
-			return trimmed + "L"
+			return longLiteral(value)
 		case ast.KindFloat:
 			return formatFloatLiteral(value)
 		case ast.KindDouble:
@@ -703,7 +705,7 @@ func (g *Generator) formatConstValue(ns *ast.Namespace, t ast.Type, value string
 		case ast.KindInt:
 			return value, true
 		case ast.KindLong:
-			return strings.TrimRight(value, "lL") + "L", true
+			return longLiteral(value), true
 		case ast.KindFloat:
 			return formatFloatLiteral(value), true
 		case ast.KindDouble:
@@ -865,4 +867,12 @@ func hasParamName(params []*ast.ParamDecl, name string, includeOut bool) bool {
 		}
 	}
 	return false
+}
+
+func longLiteral(value string) string {
+	value = strings.TrimRight(value, "lL")
+	if n, err := strconv.ParseInt(value, 0, 64); err == nil && n == -1<<63 {
+		return "kotlin.Long.MIN_VALUE"
+	}
+	return value + "L"
 }

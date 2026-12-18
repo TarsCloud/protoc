@@ -6,7 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
-	"errors"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
 //go:embed sdk/resolve.cmake sdk/resolve.cjs
@@ -46,14 +48,14 @@ func matches(path, expected string) bool {
 
 func unpack(data []byte, a Asset, host string) ([]byte, error) {
 	if Sum(data) != a.SHA {
-		return nil, errors.New("archive SHA256 mismatch")
+		return nil, i18n.Errorf("archive SHA256 mismatch", "压缩包 SHA256 不匹配")
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, err
 	}
 	if len(z.File) != 1 || z.File[0].Name != Exe(host) || !z.File[0].Mode().IsRegular() {
-		return nil, errors.New("expected exactly one host executable")
+		return nil, i18n.Errorf("expected exactly one host executable", "压缩包中应只有一个宿主机可执行文件")
 	}
 	r, err := z.File[0].Open()
 	if err != nil {
@@ -65,24 +67,58 @@ func unpack(data []byte, a Asset, host string) ([]byte, error) {
 		return nil, err
 	}
 	if Sum(body) != a.BinarySHA {
-		return nil, errors.New("executable SHA256 mismatch")
+		return nil, i18n.Errorf("executable SHA256 mismatch", "可执行文件 SHA256 不匹配")
 	}
 	return body, nil
 }
 
-func download(version, name string) ([]byte, error) {
-	mirror := os.Getenv("TARSC_MIRROR")
-	if mirror == "" {
-		mirror = "https://github.com/TarsCloud/protoc/releases/download"
+const cnbRoot = "https://maven.cnb.cool/tarsyun/tarsc/-/packages/tars/tarsc/"
+
+func latestStable(data []byte) (string, error) {
+	var metadata struct {
+		Versions []string `xml:"versioning>versions>version"`
 	}
-	base := strings.TrimRight(mirror, "/") + "/v" + version
-	if version == "" {
-		base = strings.TrimRight(mirror, "/") + "/latest"
-		if os.Getenv("TARSC_MIRROR") == "" {
-			base = "https://github.com/TarsCloud/protoc/releases/latest/download"
+	if err := xml.Unmarshal(data, &metadata); err != nil {
+		return "", err
+	}
+	// Backfilling an older version can change Maven's release pointer.
+	var best string
+	for _, v := range metadata.Versions {
+		if versionPattern.MatchString(v) && !strings.Contains(v, "-") && newer(v, best) {
+			best = v
 		}
 	}
-	u, err := url.Parse(base + "/" + name)
+	if best == "" {
+		return "", i18n.Errorf("no stable tarsc version in CNB Maven metadata", "CNB Maven 元数据中没有稳定版 tarsc")
+	}
+	return best, nil
+}
+
+func assetURL(version, name string) string {
+	if mirror := os.Getenv("TARSC_MIRROR"); mirror != "" {
+		tag := "v" + version
+		if version == "" {
+			tag = "latest"
+		}
+		return strings.TrimRight(mirror, "/") + "/" + tag + "/" + name
+	}
+	prefix := cnbRoot + version + "/tarsc-" + version
+	switch name {
+	case "tarsc.lock":
+		return prefix + ".lock"
+	case "tarsc.lock.sig":
+		return prefix + "-signature.sig"
+	default:
+		return prefix + strings.TrimPrefix(name, "tarsc-v"+version)
+	}
+}
+
+func download(version, name string) ([]byte, error) {
+	return fetch(assetURL(version, name))
+}
+
+func fetch(address string) ([]byte, error) {
+	u, err := url.Parse(address)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +136,7 @@ func download(version, name string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download %s: %s", name, resp.Status)
+		return nil, i18n.Errorf("download %s: %s", "下载 %s: %s", u.Redacted(), resp.Status)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 128<<20))
 }
@@ -112,10 +148,10 @@ func resolve(version string, a Asset, local string) (string, error) {
 	}
 	if path != "" {
 		if legacy != "" && !same(path, legacy) {
-			return "", errors.New("conflicting compiler paths")
+			return "", i18n.Errorf("conflicting compiler paths", "编译器路径冲突")
 		}
 		if !matches(path, a.BinarySHA) {
-			return "", fmt.Errorf("invalid or mismatched compiler: %s", path)
+			return "", i18n.Errorf("invalid or mismatched compiler: %s", "编译器无效或版本不匹配: %s", path)
 		}
 		return filepath.Abs(path)
 	}
@@ -156,7 +192,7 @@ func cache(version string, a Asset, local, source string) (string, error) {
 			return "", err
 		}
 		if Sum(body) != a.BinarySHA {
-			return "", errors.New("source SHA256 mismatch")
+			return "", i18n.Errorf("source SHA256 mismatch", "源文件 SHA256 不匹配")
 		}
 	} else {
 		var data []byte
@@ -164,7 +200,7 @@ func cache(version string, a Asset, local, source string) (string, error) {
 		case local != "":
 			data, err = os.ReadFile(filepath.Join(local, a.File))
 		case os.Getenv("TARSC_OFFLINE") == "1":
-			return "", fmt.Errorf("offline: need %s %s at %s or use --assets with %s", version, Host(), dest, a.File)
+			return "", i18n.Errorf("offline: need %s %s at %s or use --assets with %s", "离线模式需要 %s %s，路径为 %s，或通过 --assets 提供 %s", version, Host(), dest, a.File)
 		default:
 			data, err = download(version, a.File)
 		}
@@ -194,11 +230,11 @@ func cache(version string, a Asset, local, source string) (string, error) {
 // Bundle assembles an offline SDK without executing any target binaries.
 func Bundle(prefix, assets string, l Lock, raw []byte) (string, error) {
 	if assets == "" || len(l.Platforms) == 0 {
-		return "", errors.New("bundle requires --assets and a nonempty lock")
+		return "", i18n.Errorf("bundle requires --assets and a nonempty lock", "bundle 需要 --assets 和非空锁文件")
 	}
 	dest := filepath.Join(prefix, "tarsc-sdk")
 	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
-		return "", fmt.Errorf("use a fresh staging directory: %s", dest)
+		return "", i18n.Errorf("use a fresh staging directory: %s", "请使用新的暂存目录: %s", dest)
 	}
 	if err := os.MkdirAll(prefix, 0755); err != nil {
 		return "", err

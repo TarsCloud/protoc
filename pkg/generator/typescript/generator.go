@@ -333,7 +333,7 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 
 	// writeTo method
 	sb.WriteString("    writeTo(os: TarsOutputStream): void {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		if !f.IsRequired {
 			sb.WriteString(fmt.Sprintf("        if (this.%s !== undefined && this.%s !== null) {\n", f.Name, f.Name))
 			sb.WriteString(fmt.Sprintf("            os.%s(%d, this.%s);\n", g.getWriteMethod(f.Type), f.Tag, f.Name))
@@ -346,7 +346,7 @@ func (g *Generator) generateStruct(sb *strings.Builder, s *ast.Struct, ns *ast.N
 
 	// readFrom method
 	sb.WriteString("    readFrom(is: TarsInputStream): void {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		if g.needsCache(f.Type) {
 			sb.WriteString(fmt.Sprintf("        this.%s = is.%s(%d, %t, %s._cache_%s);\n",
 				f.Name, g.getReadMethod(f.Type), f.Tag, f.IsRequired, s.Name, f.Name))

@@ -21,6 +21,16 @@ function write(output: any, f: any, value: any, tup: any) {
         if (typeof value === "number" && !Number.isSafeInteger(value)) {
             throw new RangeError("Pass long fields as decimal strings");
         }
+        if (typeof value !== "number") {
+            if (typeof value !== "string" || !/^-?[0-9]+$/.test(value)) {
+                throw new RangeError("Expected a signed decimal long");
+            }
+            const integer = BigInt(value);
+            if (integer < BigInt("-9223372036854775808") || integer > BigInt("9223372036854775807")) {
+                throw new RangeError("Value outside signed long range");
+            }
+            value = integer.toString();
+        }
         output.writeInt64(f.tag, value, true);
         return;
     }
@@ -32,6 +42,7 @@ function plain(value: any) {
 }
 
 function structure(name: any, fields: any, keys: any): any {
+    const wireFields = fields.slice().sort((a: any, b: any) => a.tag - b.tag);
     const Type: any = class {
         _classname = name;
         constructor() {
@@ -41,13 +52,13 @@ function structure(name: any, fields: any, keys: any): any {
         static _read(is: any, tag: any, def: any) { return is.readStruct(tag, true, def); }
         static _readFrom(is: any) {
             const value = new Type();
-            for (const f of fields) value[f.name] = read(is, f, false);
+            for (const f of wireFields) value[f.name] = read(is, f, false);
             return value;
         }
         static create(is: any) { return Type._readFrom(is); }
         static new() { return new Type(); }
         _writeTo(os: any) {
-            for (const f of fields) {
+            for (const f of wireFields) {
                 const value = (this as any)[f.name];
                 if (!f.required && !f.writeAlways && (value === undefined || value === null ||
                     (typeof value !== "object" && value === f.type()))) continue;

@@ -17,9 +17,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -49,18 +49,35 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangFileExt:     ".h",
 		Features:        compiler.FeatureDescriptorPool,
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+			if err := req.ValidateFlatNames(); err != nil {
+				return err
+			}
+			if err := req.ValidateFileIdentifiers("C++"); err != nil {
+				return err
+			}
+			reserved := []string{"className", "MD5", "writeTo", "readFrom", "display", "displaySimple", "resetDefautlt"}
+			if !req.BoolOption("unjson", false) {
+				reserved = append(reserved, "writeToJson", "writeToJsonString", "readFromJson", "readFromJsonString")
+			}
+			if err := req.CheckFieldNames("C++", nil, reserved...); err != nil {
+				return err
+			}
 			g := NewGenerator("")
 			g.onlyStruct = req.BoolOption("os", false)
 			g.noJSON = req.BoolOption("unjson", false)
 			g.writeDefaults = !req.BoolOption("check-default", true)
 			if prefix := req.Option("header", ""); prefix != "" {
 				if strings.ContainsAny(prefix, "\"\r\n") {
-					return fmt.Errorf("invalid C++ header prefix %q", prefix)
+					return i18n.Errorf("invalid C++ header prefix %q", "无效的 C++ 头文件前缀 %q", prefix)
 				}
 				g.header = prefix + "/"
 			}
-			code := g.GenerateCode(req.Document, req.BaseName)
-			return ctx.WriteFile(req.BaseName+".h", []byte(code))
+			doc, err := req.ResolvedDocument(true)
+			if err != nil {
+				return err
+			}
+			code := g.GenerateCode(doc, req.BaseName)
+			return req.WriteSource(ctx, req.BaseName+".h", []byte(code))
 		},
 	}
 }
@@ -99,8 +116,17 @@ func (g *Generator) GenerateCode(doc *ast.Document, baseName string) string {
 	sb.WriteString(fmt.Sprintf("// TARS version %s.\n", tarsVersion))
 	sb.WriteString("// **********************************************************************\n\n")
 
-	// Header guard with double underscore prefix
-	guardName := "__" + strings.ToUpper(baseName) + "_H_"
+	guardName := compiler.HeaderGuard("CPP", baseName, doc)
+	// Legacy TarsCpp headers include their own copies of the built-in
+	// protocols. Share their guards in either include order, but keep
+	// namespace-aware guards for application IDLs with the same filenames.
+	if len(doc.Namespaces) == 1 && doc.Namespaces[0].Name == "tars" {
+		switch baseName {
+		case "AdminF", "AuthF", "BaseF", "ConfigF", "EndpointF", "LogF",
+			"NodeF", "NotifyF", "PropertyF", "QueryF", "RequestF", "StatF":
+			guardName = "__" + strings.ToUpper(baseName) + "_H_"
+		}
+	}
 	sb.WriteString(fmt.Sprintf("#ifndef %s\n", guardName))
 	sb.WriteString(fmt.Sprintf("#define %s\n\n", guardName))
 
@@ -132,7 +158,7 @@ func (g *Generator) GenerateCode(doc *ast.Document, baseName string) string {
 	sb.WriteString("\n")
 
 	// Emit all namespaces in order inside the single header
-	for _, ns := range doc.Namespaces {
+	for _, ns := range ast.EnumsFirst(doc.Namespaces) {
 		g.writeNamespaceBody(&sb, ns)
 	}
 
@@ -216,15 +242,15 @@ func (g *Generator) writeNamespaceBody(sb *strings.Builder, ns *ast.Namespace) {
 	// Namespace
 	sb.WriteString(fmt.Sprintf("\nnamespace %s\n{\n", ns.Name))
 
-	// Generate consts first (before enums)
-	for _, c := range ns.Consts {
-		sb.WriteString(g.generateConst(c))
-		sb.WriteString("\n")
-	}
-
 	// Generate enums with etos and stoe helper functions
 	for _, e := range ns.Enums {
 		sb.WriteString(g.generateEnum(e))
+		sb.WriteString("\n")
+	}
+
+	// Enum constants require the enum declaration.
+	for _, c := range ns.Consts {
+		sb.WriteString(g.generateConst(c))
 		sb.WriteString("\n")
 	}
 
@@ -263,7 +289,12 @@ func (g *Generator) generateEnum(e *ast.Enum) string {
 	sb.WriteString("    {\n")
 	sb.WriteString("        switch(e)\n")
 	sb.WriteString("        {\n")
+	seen := make(map[int64]bool)
 	for _, m := range e.Members {
+		if seen[m.Value] {
+			continue
+		}
+		seen[m.Value] = true
 		sb.WriteString(fmt.Sprintf("            case %s: return \"%s\";\n", m.Name, m.Name))
 	}
 	sb.WriteString("            default: return \"\";\n")
@@ -284,7 +315,11 @@ func (g *Generator) generateEnum(e *ast.Enum) string {
 
 func (g *Generator) generateConst(c *ast.Const) string {
 	cppType := g.toCppType(c.Type)
-	return fmt.Sprintf("    const %s %s = %s;\n", cppType, c.Name, c.Value)
+	value := c.Value
+	if ct, ok := c.Type.(*ast.CustomType); ok && ct.ResolvedEnum != nil && ct.Namespace != "" {
+		value = ct.Namespace + "::" + value
+	}
+	return fmt.Sprintf("    const %s %s = %s;\n", cppType, c.Name, value)
 }
 
 func (g *Generator) generateStruct(s *ast.Struct, nsName string) string {
@@ -293,11 +328,7 @@ func (g *Generator) generateStruct(s *ast.Struct, nsName string) string {
 	md5Hash := g.calculateStructMD5(s, nsName)
 
 	// Sort fields by Tag for wire compatibility without mutating AST.
-	sortedFields := make([]*ast.Field, len(s.Fields))
-	copy(sortedFields, s.Fields)
-	sort.SliceStable(sortedFields, func(i, j int) bool {
-		return sortedFields[i].Tag < sortedFields[j].Tag
-	})
+	sortedFields := s.WireFields()
 
 	sb.WriteString(fmt.Sprintf("    struct %s : public tars::TarsStructBase\n", s.Name))
 	sb.WriteString("    {\n")
@@ -714,6 +745,21 @@ func isVoidCpp(t ast.Type) bool {
 	return ok && bt.Kind == ast.KindVoid
 }
 
+// The server matches tars.setdyeing against STATUS_GRID_KEY on every proxy path.
+func emitProxyStatus(sb *strings.Builder, op *ast.Operation) {
+	sb.WriteString("            std::map<string, string> _mStatus;\n")
+	for _, p := range op.Params {
+		if !p.IsRouteKey {
+			continue
+		}
+		value := p.Name
+		if b, ok := p.Type.(*ast.BuiltinType); !ok || b.Kind != ast.KindString {
+			value = "tars::TC_Common::tostr(" + value + ")"
+		}
+		fmt.Fprintf(sb, "            _mStatus[tars::ServantProxy::STATUS_GRID_KEY] = %s;\n", value)
+	}
+}
+
 func (g *Generator) generateProxyMethod(op *ast.Operation, nsName string) string {
 	var sb strings.Builder
 
@@ -736,7 +782,7 @@ func (g *Generator) generateProxyMethod(op *ast.Operation, nsName string) string
 	for i, p := range op.Params {
 		g.emitCppWriteParam(&sb, "            ", p.Name, p.Type, i+1, nsName)
 	}
-	sb.WriteString("            std::map<string, string> _mStatus;\n")
+	emitProxyStatus(&sb, op)
 	sb.WriteString(fmt.Sprintf("            shared_ptr<tars::ResponsePacket> rep = tars_invoke(tars::TARSNORMAL, %q, _os, context, _mStatus);\n", op.Name))
 	sb.WriteString("            if (pResponseContext)\n")
 	sb.WriteString("            {\n")
@@ -820,7 +866,7 @@ func (g *Generator) generateProxyAsyncMethod(op *ast.Operation, nsName, iface, k
 		}
 		g.emitCppWriteParam(&sb, "            ", p.Name, p.Type, i+1, nsName)
 	}
-	sb.WriteString("            std::map<string, string> _mStatus;\n")
+	emitProxyStatus(&sb, op)
 	fmt.Fprintf(&sb, "            tars_invoke_async(%s, %q, _os, context, _mStatus, callback%s);\n", mode, op.Name, extra)
 	if kind == "promise_async_" {
 		sb.WriteString("            return _promise.getFuture();\n")

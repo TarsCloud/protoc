@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -58,9 +59,20 @@ func describe(t ast.Type, ns string) wire {
 	}
 	return wire{ts: "void"}
 }
+
+// IDL permits base-prefixed integers; the stream string API accepts decimal.
+func decimalLong(value string) string {
+	if i, err := strconv.ParseInt(value, 0, 64); err == nil {
+		return strconv.FormatInt(i, 10)
+	}
+	return value
+}
+
 func field(w wire, name string, tag int, required, out bool, def string) string {
 	if def != "" {
-		if w.kind == "String" || (w.kind == "Int64" && w.ts == "string") {
+		if w.kind == "Int64" && w.ts == "string" {
+			def = strconv.Quote(decimalLong(def))
+		} else if w.kind == "String" {
 			def = strconv.Quote(strings.TrimSuffix(strings.TrimPrefix(def, `"`), `"`))
 		}
 		if w.kind == "Int32" && w.ts != "number" && !strings.ContainsAny(def[:1], "-0123456789") {
@@ -79,14 +91,20 @@ func field(w wire, name string, tag int, required, out bool, def string) string 
 }
 
 func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+	if err := req.ValidateFlatNames(); err != nil {
+		return err
+	}
+	if err := req.CheckFieldNames("Node.js/TypeScript", nil, "_classname", "_writeTo", "_equal", "_genKey", "toObject", "readFromObject", "toBinBuffer", "constructor", "__proto__"); err != nil {
+		return err
+	}
 	longType := req.Option("long_type", "number")
 	if longType != "number" && longType != "string" {
-		return fmt.Errorf("long_type must be number or string")
+		return i18n.Errorf("long_type must be number or string", "long_type 必须是 number 或 string")
 	}
 	client, server := req.BoolOption("client", false), req.BoolOption("server", false)
 	ts, dts := req.BoolOption("ts", false), req.BoolOption("dts", false)
 	if client && server || ts && dts {
-		return fmt.Errorf("conflicting tars2node output modes")
+		return i18n.Errorf("conflicting tars2node output modes", "tars2node 输出模式冲突")
 	}
 	var resolved []*ast.Namespace
 	for _, ns := range req.Document.Namespaces {
@@ -168,7 +186,7 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 				}
 			}
 		}
-		for _, ns := range resolved {
+		for _, ns := range ast.EnumsFirst(resolved) {
 			n := ns.Name
 			if typed {
 				f("export namespace %s {\n", n)
@@ -183,13 +201,6 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 					f(" = %s", expr)
 				}
 				f(";\n")
-			}
-			for _, c := range ns.Consts {
-				value := c.Value
-				if c.Type.TypeName() == "string" {
-					value = strconv.Quote(strings.TrimSuffix(strings.TrimPrefix(value, "\""), "\""))
-				}
-				emit(c.Name, describe(c.Type, n).ts, value)
 			}
 			for _, e := range ns.Enums {
 				if typed {
@@ -208,6 +219,21 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 				if !decl {
 					f("Object.assign(%s.%s,{_classname:%q,_write:S.Int32._write,_read:S.Int32._read});\n", n, e.Name, n+"."+e.Name)
 				}
+			}
+			for _, c := range ns.Consts {
+				value := c.Value
+				if c.Type.TypeName() == "string" {
+					value = strconv.Quote(strings.TrimSuffix(strings.TrimPrefix(value, "\""), "\""))
+				}
+				w := describe(c.Type, n)
+				if ct, ok := c.Type.(*ast.CustomType); ok && ct.ResolvedEnum != nil {
+					value = w.ts + "." + value
+				}
+				if w.kind == "Int64" && longType == "string" {
+					w.ts = "string"
+					value = strconv.Quote(decimalLong(value))
+				}
+				emit(c.Name, w.ts, value)
 			}
 			for _, s := range ns.Structs {
 				var fields, keys []string
@@ -308,11 +334,11 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 		}
 		return b.String()
 	}
-	if err := ctx.WriteFile(name+ext, []byte(render(false))); err != nil {
+	if err := req.WriteSource(ctx, name+ext, []byte(render(false))); err != nil {
 		return err
 	}
 	if dts {
-		if err := ctx.WriteFile(name+".d.ts", []byte(render(true))); err != nil {
+		if err := req.WriteSource(ctx, name+".d.ts", []byte(render(true))); err != nil {
 			return err
 		}
 	}

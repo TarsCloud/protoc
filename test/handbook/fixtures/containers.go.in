@@ -1,0 +1,35 @@
+package main
+
+import (
+	"os"
+	"reflect"
+
+	"example.com/hello/gen/box"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+)
+
+func main() {
+	want := box.Packet{
+		States: []box.State{1, 0}, Groups: [][]int32{{42, -2}, {7}}, Flags: map[string]box.State{"x": 1},
+		Counts: map[string][]int32{"x": {8, 9}}, Entries: []map[string]string{{"a": "一"}},
+		Blobs: [][]int8{{0, -1}}, Items: []box.Child{{Id: 3}}, Child: box.Child{Id: 4},
+	}
+	data, err := os.ReadFile("cs.bin")
+	if err != nil {
+		panic(err)
+	}
+	var got box.Packet
+	if err := got.ReadFrom(codec.NewReader(data)); err != nil {
+		panic(err)
+	}
+	if !reflect.DeepEqual(want, got) {
+		panic("C# -> Go: unexpected nested data")
+	}
+	buf := codec.NewBuffer()
+	if err := want.WriteTo(buf); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile("go.bin", buf.ToBytes(), 0600); err != nil {
+		panic(err)
+	}
+}

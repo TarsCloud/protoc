@@ -14,8 +14,13 @@ compile_cs() {
         csc -nologo "$@"
     fi
 }
+tup=$root/tup
+check_c() {
+    cc -I"$tup/tup-c" -Itars2c tars2c/Sample.c "$tup/tup-c/Tars_c.c" "$here/legacy.c" -o legacy
+    ./legacy > legacy.log
+}
 mode=${1:-all}
-case "$mode" in all|apple|cs|legacy) ;; *) exit 2 ;; esac
+case "$mode" in all|apple|cs|cs-tup|legacy) ;; *) exit 2 ;; esac
 if [[ $mode == all || $mode == apple ]]; then
     "$TARSC_EXECUTABLE" --swift_out=models_only:swift --objc_out=models_only:objc Sample.tars
     swiftc swift/Demo/*.swift "$here/main.swift" -o swift-demo
@@ -26,16 +31,20 @@ if [[ $mode == all || $mode == apple ]]; then
     clang -fobjc-arc -fsyntax-only models/*.m
     swiftc -typecheck models/Test/*.swift
 fi
-if [[ $mode == all || $mode == cs ]]; then
+if [[ $mode == all || $mode == cs || $mode == cs-tup ]]; then
     "$TARSC_EXECUTABLE" --csharp_out=cs Sample.tars
     compile_cs -out:demo.exe cs/Demo/*.cs "$here/Program.cs"
     mono demo.exe
     "$TARSC_EXECUTABLE" --csharp_out=cs "$here/../../example.tars"
     compile_cs -target:library -out:example.dll cs/Test/*.cs
 fi
+if [[ $mode == cs-tup ]]; then
+    "$TARSC_EXECUTABLE" --compat=tars2c --dir=tars2c Sample.tars
+    "$TARSC_EXECUTABLE" --compat=tars2cs --dir=tars2cs Sample.tars Defaults.tars More.tars Codec.tars
+    check_c
+fi
 if [[ $mode == all || $mode == legacy ]]; then
     bin=${LEGACY_BIN:-$root/cpp/build/bin}
-    tup=$root/tup
     "$bin/tars2case" --dir="$work/tars2case" Sample.tars
     for tool in tars2c tars2oc tars2cs; do
         mkdir "$tool"
@@ -68,8 +77,7 @@ if [[ $mode == all || $mode == legacy ]]; then
     grep -q 'struct Msg' merged.tars
     grep -q 'struct Box' merged.tars
     if grep -q '^#include' merged.tars; then exit 1; fi
-    cc -I"$tup/tup-c" -Itars2c tars2c/Sample.c "$tup/tup-c/Tars_c.c" "$here/legacy.c" -o legacy
-    ./legacy > legacy.log
+    check_c
     if [[ $(uname -s) == Darwin ]]; then
         headers="$tup/tup-oc/tup/tup/Serializable"
         mkdir objc-headers
@@ -102,12 +110,12 @@ if [[ $mode == all || $mode == legacy ]]; then
         cmp android.bin c.bin
         echo "Android codec and tars2c bytes match"
     fi
-    if [[ $mode == all ]]; then
-        compile_cs -out:tup.exe tars2cs/Com/QQ/{Demo,Codec,Config}/*.cs "$tup"/tup-csharp/{tars,util}/*.cs "$here/Legacy.cs"
-        mono tup.exe
-        cmp tup-model.bin c.bin
-        cmp cs.bin tup.bin
-        cmp cs.bin c.bin
-        echo "C#, Tup.Tars and tars2c bytes match"
-    fi
+fi
+if [[ $mode == all || $mode == cs-tup ]]; then
+    compile_cs -out:tup.exe tars2cs/Com/QQ/{Demo,Codec,Config}/*.cs "$tup"/tup-csharp/{tars,util}/*.cs "$here/Legacy.cs"
+    mono tup.exe
+    cmp tup-model.bin c.bin
+    cmp cs.bin tup.bin
+    cmp cs.bin c.bin
+    echo "C#, Tup.Tars and tars2c bytes match"
 fi

@@ -1,0 +1,42 @@
+package main
+
+import (
+	"encoding/json"
+	"example.com/hello/sdk/go/payments"
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+	"os"
+	"strconv"
+)
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	raw, err := os.ReadFile("values.json")
+	check(err)
+	var values []string
+	check(json.Unmarshal(raw, &values))
+	number := func(i int) int64 {
+		n, err := strconv.ParseInt(values[i%len(values)], 10, 64)
+		check(err)
+		return n
+	}
+	for i := range values {
+		path := strconv.Itoa(i)
+		data, err := os.ReadFile(path + ".js.bin")
+		check(err)
+		var r payments.Receipt
+		check(r.ReadFrom(codec.NewReader(data)))
+		if r.Purchase.OrderId != number(i) || r.Purchase.Buyer.BuyerId != number(i+1) ||
+			r.Purchase.Total.Cents != number(i+2) || r.Paid.Cents != number(i+3) ||
+			r.Purchase.Total.Currency != "CNY" || r.Paid.Currency != "CNY" {
+			panic("corrupt receipt " + path)
+		}
+		buf := codec.NewBuffer()
+		check(r.WriteTo(buf))
+		check(os.WriteFile(path+".peer.bin", buf.ToBytes(), 0600))
+	}
+}

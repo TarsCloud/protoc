@@ -22,12 +22,13 @@ def check(cwd, *cmd, expect_error=False):
     raise RuntimeError(proc.stdout[-4000:])
 
 
-def test(work, assets):
+def test(work, assets, language=None):
     for key in ['TARSC_EXECUTABLE', 'TARSC_BIN']:
         os.environ.pop(key, None)
     os.environ['TARSC_OFFLINE'] = '1'
     os.environ['TARSC_CACHE_DIR'] = str(work / 'shared cache')
-    for name in ['java', 'rust']:
+    languages = [language] if language else ['java', 'rust']
+    for name in languages:
         dest = work / name
         # Skip only the retired generator roots, never runtime protocol sources.
         def ignore(path, files):
@@ -37,11 +38,12 @@ def test(work, assets):
             return excluded
         shutil.copytree(root / name, dest, ignore=ignore)
         shutil.copyfile(assets / 'tarsc.lock', dest / 'tarsc.lock')
-        if name == 'java':
+        if name == languages[0]:
             if os.name == 'nt':
                 check(dest, 'powershell.exe', '-NoProfile', '-File', 'scripts/install-tarsc.ps1', '-Assets', assets)
             else:
                 check(dest, 'sh', 'scripts/install-tarsc.sh', '--assets', assets)
+        if name == 'java':
             gradle = ['./gradlew', '--offline']
             if os.getenv('TEST_GRADLE_INIT'):
                 gradle.extend(['-I', os.environ['TEST_GRADLE_INIT']])
@@ -64,6 +66,7 @@ def test(work, assets):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('assets', type=Path)
+    parser.add_argument("--language", choices=["java", "rust"])
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='Tars SDK ') as tmp:
-        test(Path(tmp), args.assets.resolve())
+        test(Path(tmp), args.assets.resolve(), args.language)

@@ -1,0 +1,17 @@
+#include "State.tars"
+module Business {
+    enum State { PENDING = 11, READY = 21 };
+    struct Job {
+        0 require Common::Info info;
+        1 optional Common::State state = Common::State::CLOSED;
+        2 require vector<Common::Info> items;
+        3 require map<string, Common::State> flags;
+        4 require int tail;
+    };
+    interface Order {
+        State change(State next, out State previous);
+        Common::State update(Common::State next, out Common::State previous);
+        Common::Info echo(Common::Info item);
+        Job submit(Job job);
+    };
+};

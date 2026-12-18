@@ -41,24 +41,25 @@ done
 
 兼容参数包括 `--base-package=org.example`、`--extends-package=com.tars`、`--not-force-array`、`--check-default=true`、`--with-JavaBeanRule` 和 `--include`。默认 vector 使用数组，启用列表模式后 vector<byte> 仍为 byte[]。新命令通过 `--android_opt=base-package=org.example,not-force-array=true` 传入选项。字符集由运行时流设置。旧版生成的对象比较、克隆和哈希辅助方法未移植。
 
-## C++ 兼容工具
+## 测试用例和 Protobuf 插件
 
-从 TarsCpp 7dc4f29 迁入的工具由 [protoc/compat/cpp](../compat/cpp/) 维护。TarsCpp 源码包携带经 SHA-256 校验的源码归档，CMake 在构建目录中解压。命令、选项和安装位置保持原样。单独安装 Go 版 tarsc 不会安装这些 C++ 工具。原生构建的旧命令仍使用原来的运行库。
+`tars2case`、`tarsc case` 和 `tarsc --compat=tars2case` 共用 Go 解析器。默认每个操作写入一个 .case。使用 --json 输出 .case 和 .desc，使用 --web 输出每个接口的 JSON。Web 模式省略 --dir 时写到标准输出。--out 指定不带扩展名的文件名。不同接口有同名操作时请分别指定目录，避免后一个文件覆盖前一个。
 
-使用已安装的 TarsCpp SDK 独立构建时，指定 SDK 前缀和原版本号。版本号会写入生成文件的注释。可用 `-DTARSC_REGENERATE_PARSER=OFF` 使用随包解析器。编译插件时增加 `-DTARS_PROTOBUF=ON` 并提供 Protobuf 和 libprotoc。
+兼容源码包仅提供可选的 pb2tarscpp，单独编译时需安装 Protobuf 和 libprotoc。
 
-```bash
-cmake -S compat/cpp -B build/compat -DCMAKE_PREFIX_PATH=/path/to/TarsCpp -DTARS_VERSION=3.0.24
+```sh
+tarsc case --dir=cases Sample.tars
+tarsc --compat=tars2case --json --dir=json Sample.tars
+tars2case --web --dir=web --out=api Sample.tars
+cmake -S compat/cpp -B build/compat -DTARS_PROTOBUF=ON
 cmake --build build/compat --parallel 3
-cmake --install build/compat --prefix "$PWD/build/sdk"
-bash test/compat/p6/compare.sh /path/to/old/tools build/compat/bin
 ```
 
 | 旧命令 | 处理方式 |
 | --- | --- |
 | `tars2c --dir=gen Sample.tars` | Go 版 `tarsc --c_out=gen Sample.tars` 生成 Sample.c 和 Sample.h。使用 Tars_c.h 和 Tars_c.c，支持 --header、--include 和 --check-default=false |
 | `tars2android --dir=gen Sample.tars` | 使用 Go 版 tarsc 生成 Android Java 结构体、枚举、常量和 TUP 编解码。默认包为 prx.Demo。添加 `--client` 生成轻量 RPC 客户端，依赖旧 Agent 的项目请保留旧 SDK |
-| `tars2case --json Sample.tars` 或 `tars2case --web Sample.tars` | 已验证默认 .case、JSON 用例和 Web 用例输出，保留旧工具 |
+| `tars2case --json Sample.tars` 或 `tars2case --web Sample.tars` | Go 版 tarsc 生成压测、JSON 和 Web 用例 |
 | `tarsmerge --out=merged.tars Box.tars` | P10 保留命令，内部使用 `tarsc merge --out=merged.tars Box.tars` |
 | `tars2cs` 和 `tars2oc` | Go 版 tarsc 按类型生成编解码，分别依赖 Tup.Tars 和 TarsObjectV2.h。均不生成 RPC |
 | `tools/tars2php` | 旧 C++ 工具和纯 PHP 运行库已移除。Composer 与普通 CLI 均使用 phptars 的 `TARS_Struct`。普通模式将接口和代理写到同一文件，客户端需配置服务名 |

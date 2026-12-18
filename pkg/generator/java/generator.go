@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
+	"github.com/TarsCloud/protoc/internal/jvm"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 )
@@ -34,6 +36,8 @@ const (
 
 // Generator generates Java code compatible with TarsJava 2.0.0 (zero-reflection static RPC).
 type Generator struct {
+	emitted         map[string]bool
+	constants       jvm.Constants
 	baseDir         string
 	packagePrefix   string
 	packageOverride string
@@ -89,7 +93,7 @@ func (g *Generator) SetMode(mode string) error {
 	case ModeClient:
 		g.mode = ModeClient
 	default:
-		return fmt.Errorf("unsupported java mode %q (expected: all, servant, client)", mode)
+		return i18n.Errorf("unsupported java mode %q (expected: all, servant, client)", "不支持的 Java 模式 %q（可选 all、servant、client）", mode)
 	}
 	return nil
 }
@@ -120,7 +124,12 @@ func NewCodeGenerator() compiler.CodeGenerator {
 						return err
 					}
 				}
-				return g.Generate(req.Document, req.BaseName)
+				doc, constants, err := jvm.Prepare(req)
+				g.constants = constants
+				if err != nil {
+					return err
+				}
+				return g.Generate(doc, req.BaseName)
 			})
 		},
 	}
@@ -128,6 +137,10 @@ func NewCodeGenerator() compiler.CodeGenerator {
 
 // Generate generates Java code for the document.
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
+	if err := jvm.Validate(doc, "java", g.mode != ModeServant, false); err != nil {
+		return err
+	}
+	g.emitted = make(map[string]bool)
 	// Record namespaces declared in the primary document (used when packageOverride is set)
 	g.docNamespaces = make(map[string]bool, len(doc.Namespaces))
 	for _, ns := range doc.Namespaces {
@@ -142,7 +155,7 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 		g.registerEnums(ns)
 	}
 
-	for _, ns := range doc.Namespaces {
+	for _, ns := range doc.MergedNamespaces() {
 		if err := g.generateNamespace(doc, ns); err != nil {
 			return err
 		}
@@ -279,7 +292,25 @@ func (g *Generator) generateConstFile(ns *ast.Namespace) error {
 	}
 
 	filePath := filepath.Join(dir, constClass+".java")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeJava(filePath, ns.Name, sb.String())
+}
+
+// Check the final relative path before writing into the staging directory:
+// two distinct IDL symbols can map to the same Java helper class.
+func (g *Generator) writeJava(filePath, constantModule, body string) error {
+	rel, err := filepath.Rel(g.baseDir, filePath)
+	if err != nil {
+		return err
+	}
+	if g.emitted[rel] {
+		return i18n.Errorf("conflicting outputs for %q: duplicate Java class or generated helper", "输出文件 %q 冲突，Java 类或生成的辅助类重复", rel)
+	}
+	g.emitted[rel] = true
+	marker, err := g.constants.Marker(constantModule, rel)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filePath, []byte(marker+body), 0644)
 }
 
 func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
@@ -335,8 +366,8 @@ func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
 	// Default constructor
 	sb.WriteString(fmt.Sprintf("    public %s() {\n    }\n\n", s.Name))
 
-	// Full constructor
-	if len(s.Fields) > 0 {
+	// A wide model can still use the no-arg constructor and setters.
+	if len(s.Fields) > 0 && jvm.FitsConstructor(s, false) {
 		sb.WriteString(fmt.Sprintf("    public %s(", s.Name))
 		for i, f := range s.Fields {
 			if i > 0 {
@@ -452,7 +483,7 @@ func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
 	// writeTo()
 	sb.WriteString("    @Override\n")
 	sb.WriteString("    public void writeTo(TarsOutputStream _os) {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		if mt, ok := f.Type.(*ast.MapType); ok {
 			kType := g.toJavaBoxedType(ns, mt.KeyType)
 			vType := g.toJavaBoxedType(ns, mt.ValueType)
@@ -549,7 +580,7 @@ func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
 	sb.WriteString("    @Override\n")
 	sb.WriteString("    @SuppressWarnings(\"unchecked\")\n")
 	sb.WriteString("    public void readFrom(TarsInputStream _is) {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		if g.isStringMapType(f.Type) {
 			if f.IsRequired {
 				sb.WriteString(fmt.Sprintf("        this.%s = _is.readStringMap(%d, true);\n", f.Name, f.Tag))
@@ -594,7 +625,7 @@ func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
 	}
 
 	filePath := filepath.Join(dir, s.Name+".java")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeJava(filePath, "", sb.String())
 }
 
 func (g *Generator) nextVarName() string {
@@ -737,7 +768,7 @@ func (g *Generator) generateEnumFile(ns *ast.Namespace, e *ast.Enum) error {
 	}
 
 	filePath := filepath.Join(dir, e.Name+".java")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeJava(filePath, "", sb.String())
 }
 
 func (g *Generator) generatePrxFile(ns *ast.Namespace, iface *ast.Interface) error {
@@ -818,7 +849,7 @@ func (g *Generator) generatePrxFile(ns *ast.Namespace, iface *ast.Interface) err
 	}
 
 	filePath := filepath.Join(dir, prxClass+".java")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeJava(filePath, "", sb.String())
 }
 
 type rpcCacheEntry struct {
@@ -997,7 +1028,7 @@ func (g *Generator) generatePrxProxyFile(ns *ast.Namespace, iface *ast.Interface
 	}
 
 	filePath := filepath.Join(dir, proxyClass+".java")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeJava(filePath, "", sb.String())
 }
 
 func (g *Generator) proxyParamDecls(ns *ast.Namespace, params []*ast.ParamDecl, includeOut bool) []string {
@@ -1151,7 +1182,7 @@ func (g *Generator) generatePrxCallbackFile(ns *ast.Namespace, iface *ast.Interf
 	}
 
 	filePath := filepath.Join(dir, callbackClass+".java")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeJava(filePath, "", sb.String())
 }
 
 func (g *Generator) generateServantFile(ns *ast.Namespace, iface *ast.Interface) error {
@@ -1202,7 +1233,7 @@ func (g *Generator) generateServantFile(ns *ast.Namespace, iface *ast.Interface)
 	}
 
 	filePath := filepath.Join(dir, servantClass+".java")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeJava(filePath, "", sb.String())
 }
 
 func (g *Generator) generateServantDispatcherFile(ns *ast.Namespace, iface *ast.Interface) error {
@@ -1369,7 +1400,7 @@ func (g *Generator) generateServantDispatcherFile(ns *ast.Namespace, iface *ast.
 	}
 
 	filePath := filepath.Join(dir, dispatcherClass+".java")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeJava(filePath, "", sb.String())
 }
 
 func (g *Generator) operationParams(ns *ast.Namespace, params []*ast.ParamDecl, afterParams []string, isSync bool) string {
@@ -1760,6 +1791,9 @@ func hasParamName(params []*ast.ParamDecl, name string, includeOut bool) bool {
 
 func (g *Generator) isEnum(t ast.Type) bool {
 	if ct, ok := t.(*ast.CustomType); ok {
+		if ct.ResolvedEnum != nil {
+			return true
+		}
 		if ct.Namespace != "" {
 			return g.enums[ct.Name]
 		}

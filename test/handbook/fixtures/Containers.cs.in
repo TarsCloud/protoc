@@ -1,0 +1,50 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using Box;
+
+class Check {
+    static void Main(string[] args) {
+        if (args[0] == "write") {
+            var job = new Edge.Job();
+            if (job.Id != 8 || job.Count != 8 || job.Status != Edge.State.CLOSED ||
+                job.NextState != Edge.State.CLOSED || job.Initial != Edge.State.OPEN)
+                throw new Exception("C# enum defaults");
+            job.ReadFrom(new Edge.TarsInputStream(new byte[] {0, 7}));
+            if (job.Id != 7 || job.Status != Edge.State.CLOSED || (int)job.ImplicitState != 0)
+                throw new Exception("C# missing enum");
+            var settings = new Sample.Settings();
+            var stream = new Sample.TarsOutputStream();
+            settings.WriteTo(stream);
+            var copy = new Sample.Settings();
+            copy.ReadFrom(new Sample.TarsInputStream(stream.ToByteArray()));
+            if (copy.Id != 9007199254740993L || copy.Flag != 42 || copy.Label != "你好\n\"Tars\"\\demo\t!"
+                || copy.Limit != 20 || !copy.Enabled || copy.Rate != 1.25f || copy.Cost != 2.5 || copy.Note != "")
+                throw new Exception("C# defaults");
+
+            var packet = new Packet {
+                States = { State.BAD, State.OK },
+                Groups = { new List<int>{42,-2}, new List<int>{7} },
+                Flags = { {"x", State.BAD} },
+                Counts = { {"x", new List<int>{8,9}} },
+                Entries = { new Dictionary<string,string>{{"a","一"}} },
+                Blobs = { new byte[]{0,255} },
+                Items = { new Child{Id=3} },
+                Child = new Child{Id=4}
+            };
+            var output = new TarsOutputStream();
+            packet.WriteTo(output);
+            File.WriteAllBytes("cs.bin",output.ToByteArray());
+            return;
+        }
+        foreach (string path in new[]{"cs.bin","go.bin"}) {
+            var value = new Packet();
+            value.ReadFrom(new TarsInputStream(File.ReadAllBytes(path)));
+            if (value.States.Count != 2 || value.States[0] != State.BAD || value.States[1] != State.OK
+                || value.Groups[0][0] != 42 || value.Groups[0][1] != -2 || value.Groups[1][0] != 7
+                || value.Flags["x"] != State.BAD || value.Counts["x"][1] != 9 || value.Entries[0]["a"] != "一"
+                || value.Blobs[0][0] != 0 || value.Blobs[0][1] != 255 || value.Items[0].Id != 3 || value.Child.Id != 4)
+                throw new Exception("Unexpected data from " + path);
+        }
+    }
+}

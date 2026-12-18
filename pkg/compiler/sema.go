@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/parser"
 )
@@ -58,7 +59,7 @@ func (p *DescriptorPool) LinkAndValidate(collector parser.ErrorCollector) {
 			if prev, exists := symbols[sid]; exists {
 				if checkDups {
 					collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-						fmt.Sprintf("duplicate symbol %q (%s) in namespace %q (previously declared as %s at %s:%d)",
+						fmt.Sprintf(i18n.Of(collector).Text("duplicate symbol %q (%s) in namespace %q (previously declared as %s at %s:%d)", "符号 %q（%s）在命名空间 %q 中重复（此前声明为 %s，位置 %s:%d）"),
 							name, kind, ns.Name, prev.kind, spanFile(prev.span, prev.file.Name), prev.span.StartLine))
 				}
 				return false
@@ -86,10 +87,14 @@ func (p *DescriptorPool) LinkAndValidate(collector parser.ErrorCollector) {
 			// Check duplicate enum member names within the same enum (error) and across enums in same namespace (warning).
 			seenInEnum := make(map[string]ast.SourceSpan)
 			for _, m := range e.Members {
+				if checkDups && (m.Value < math.MinInt32 || m.Value > math.MaxInt32) {
+					collector.AddError(spanFile(m.Span, fd.Name), m.Span.StartLine, m.Span.StartCol,
+						fmt.Sprintf(i18n.Of(collector).Text("enum member %s::%s = %d is out of range for int32", "枚举成员 %s::%s = %d 超出 int32 范围"), e.SID, m.Name, m.Value))
+				}
 				if prevSpan, dup := seenInEnum[m.Name]; dup {
 					if checkDups {
 						collector.AddError(spanFile(m.Span, fd.Name), m.Span.StartLine, m.Span.StartCol,
-							fmt.Sprintf("duplicate enum member %q in enum %q (first defined at line %d)",
+							fmt.Sprintf(i18n.Of(collector).Text("duplicate enum member %q in enum %q (first defined at line %d)", "枚举成员 %q 在枚举 %q 中重复（首次定义于第 %d 行）"),
 								m.Name, e.SID, prevSpan.StartLine))
 					}
 					continue
@@ -99,7 +104,7 @@ func (p *DescriptorPool) LinkAndValidate(collector parser.ErrorCollector) {
 				if prev, exists := enumMemberInNs[nsMemberKey]; exists {
 					if checkDups {
 						collector.AddWarning(spanFile(m.Span, fd.Name), m.Span.StartLine, m.Span.StartCol,
-							fmt.Sprintf("enum member %q in %q collides with member in namespace %q (first defined at %s:%d)",
+							fmt.Sprintf(i18n.Of(collector).Text("enum member %q in %q collides with member in namespace %q (first defined at %s:%d)", "枚举成员 %q（%q）与命名空间 %q 中的成员冲突（首次定义于 %s:%d）"),
 								m.Name, e.SID, ns.Name, spanFile(prev.span, prev.file.Name), prev.span.StartLine))
 					}
 				} else {
@@ -232,7 +237,7 @@ func (p *DescriptorPool) resolveAndValidateType(
 	case *ast.VectorType:
 		if v.IsArray && v.ArraySize <= 0 {
 			collector.AddError(spanFile(fallbackSpan, fd.Name), fallbackSpan.StartLine, fallbackSpan.StartCol,
-				fmt.Sprintf("fixed-size array length must be positive, got %d", v.ArraySize))
+				fmt.Sprintf(i18n.Of(collector).Text("fixed-size array length must be positive, got %d", "定长数组长度必须为正数，实际为 %d"), v.ArraySize))
 		}
 		p.resolveAndValidateType(fd, currentNs, v.ElementType, fallbackSpan, false, collector)
 	case *ast.MapType:
@@ -246,7 +251,7 @@ func (p *DescriptorPool) resolveAndValidateType(
 		kind, sid, st, en := p.resolveTypeForFile(fd, v, currentNs)
 		if kind == ast.ResolvedUnknown {
 			collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-				fmt.Sprintf("undefined type %q in namespace %q", v.Name, currentNs))
+				fmt.Sprintf(i18n.Of(collector).Text("undefined type %q in namespace %q", "未定义类型 %q，所在命名空间为 %q"), v.Name, currentNs))
 			return
 		}
 		v.ResolvedKind = kind
@@ -256,6 +261,9 @@ func (p *DescriptorPool) resolveAndValidateType(
 	}
 }
 
+// The extended Tars field header stores the tag in one byte.
+const maxFieldTag = 255
+
 func (p *DescriptorPool) validateStruct(fd *FileDescriptor, currentNs string, s *ast.Struct, collector parser.ErrorCollector) {
 	seenTags := make(map[int]*ast.Field)
 	seenNames := make(map[string]*ast.Field)
@@ -263,11 +271,14 @@ func (p *DescriptorPool) validateStruct(fd *FileDescriptor, currentNs string, s 
 	for _, f := range s.Fields {
 		if f.Tag < 0 {
 			collector.AddError(spanFile(f.Span, fd.Name), f.Span.StartLine, f.Span.StartCol,
-				fmt.Sprintf("field %q in struct %q has negative tag %d", f.Name, s.SID, f.Tag))
+				fmt.Sprintf(i18n.Of(collector).Text("field %q in struct %q has negative tag %d", "字段 %q（结构体 %q）的标签 %d 为负数"), f.Name, s.SID, f.Tag))
+		} else if f.Tag > maxFieldTag {
+			collector.AddError(spanFile(f.Span, fd.Name), f.Span.StartLine, f.Span.StartCol,
+				fmt.Sprintf(i18n.Of(collector).Text("field %q in struct %q has tag %d outside Tars range 0-%d", "字段 %q（结构体 %q）的标签 %d 超出 Tars 范围 0-%d"), f.Name, s.SID, f.Tag, maxFieldTag))
 		}
 		if prev, dup := seenTags[f.Tag]; dup {
 			collector.AddError(spanFile(f.Span, fd.Name), f.Span.StartLine, f.Span.StartCol,
-				fmt.Sprintf("duplicate field tag %d in struct %q (used by both %q and %q)",
+				fmt.Sprintf(i18n.Of(collector).Text("duplicate field tag %d in struct %q (used by both %q and %q)", "标签 %d 在结构体 %q 中重复（字段 %q 和 %q）"),
 					f.Tag, s.SID, prev.Name, f.Name))
 		} else {
 			seenTags[f.Tag] = f
@@ -275,7 +286,7 @@ func (p *DescriptorPool) validateStruct(fd *FileDescriptor, currentNs string, s 
 
 		if prev, dup := seenNames[f.Name]; dup {
 			collector.AddError(spanFile(f.Span, fd.Name), f.Span.StartLine, f.Span.StartCol,
-				fmt.Sprintf("duplicate field name %q in struct %q (first declared at tag %d)",
+				fmt.Sprintf(i18n.Of(collector).Text("duplicate field name %q in struct %q (first declared at tag %d)", "字段名 %q 在结构体 %q 中重复（首次声明时标签为 %d）"),
 					f.Name, s.SID, prev.Tag))
 		} else {
 			seenNames[f.Name] = f
@@ -284,7 +295,7 @@ func (p *DescriptorPool) validateStruct(fd *FileDescriptor, currentNs string, s 
 		p.resolveAndValidateType(fd, currentNs, f.Type, f.Span, false, collector)
 		if f.HasDefault {
 			p.validateDefaultValue(fd, currentNs, f.Type, f.DefaultValue, f.Span,
-				fmt.Sprintf("field %s.%s", s.Name, f.Name), collector)
+				fmt.Sprintf(i18n.Of(collector).Text("field %s.%s", "字段 %s.%s"), s.Name, f.Name), collector)
 		}
 	}
 }
@@ -300,13 +311,13 @@ func (p *DescriptorPool) validateKeyDecl(fd *FileDescriptor, currentNs string, k
 	s, ok := p.Structs[targetSID]
 	if !ok || !p.isVisibleTo(fd, p.structOwner[targetSID]) {
 		collector.AddError(spanFile(kd.Span, fd.Name), kd.Span.StartLine, kd.Span.StartCol,
-			fmt.Sprintf("key[...] references undefined struct %q", kd.StructName))
+			fmt.Sprintf(i18n.Of(collector).Text("key[...] references undefined struct %q", "key[...] 引用了未定义的结构体 %q"), kd.StructName))
 		return
 	}
 
 	if len(kd.Fields) == 0 {
 		collector.AddError(spanFile(kd.Span, fd.Name), kd.Span.StartLine, kd.Span.StartCol,
-			fmt.Sprintf("key[%s] must specify at least one field", kd.StructName))
+			fmt.Sprintf(i18n.Of(collector).Text("key[%s] must specify at least one field", "key[%s] 必须指定至少一个字段"), kd.StructName))
 		return
 	}
 
@@ -319,12 +330,12 @@ func (p *DescriptorPool) validateKeyDecl(fd *FileDescriptor, currentNs string, k
 	for _, kField := range kd.Fields {
 		if !fieldSet[kField] {
 			collector.AddError(spanFile(kd.Span, fd.Name), kd.Span.StartLine, kd.Span.StartCol,
-				fmt.Sprintf("key[%s] references undefined field %q", kd.StructName, kField))
+				fmt.Sprintf(i18n.Of(collector).Text("key[%s] references undefined field %q", "key[%s] 引用了未定义的字段 %q"), kd.StructName, kField))
 			continue
 		}
 		if seenKeyField[kField] {
 			collector.AddWarning(spanFile(kd.Span, fd.Name), kd.Span.StartLine, kd.Span.StartCol,
-				fmt.Sprintf("duplicate field %q in key[%s]", kField, kd.StructName))
+				fmt.Sprintf(i18n.Of(collector).Text("duplicate field %q in key[%s]", "字段 %q 在 key[%s] 中重复"), kField, kd.StructName))
 		}
 		seenKeyField[kField] = true
 	}
@@ -340,7 +351,7 @@ func (p *DescriptorPool) validateInterface(fd *FileDescriptor, currentNs string,
 	for _, op := range iface.Operations {
 		if prev, dup := seenOps[op.Name]; dup {
 			collector.AddError(spanFile(op.Span, fd.Name), op.Span.StartLine, op.Span.StartCol,
-				fmt.Sprintf("duplicate operation %q in interface %q (first declared at line %d)",
+				fmt.Sprintf(i18n.Of(collector).Text("duplicate operation %q in interface %q (first declared at line %d)", "方法 %q 在接口 %q 中重复（首次声明于第 %d 行）"),
 					op.Name, iface.Name, prev.StartLine))
 		} else {
 			seenOps[op.Name] = op.Span
@@ -348,12 +359,19 @@ func (p *DescriptorPool) validateInterface(fd *FileDescriptor, currentNs string,
 
 		p.resolveAndValidateType(fd, currentNs, op.ReturnType, op.Span, true, collector)
 
+		// Tag zero is reserved for the return value. Both in and out
+		// parameters use their original one-based position on the wire.
+		if len(op.Params) > maxFieldTag {
+			collector.AddError(spanFile(op.Span, fd.Name), op.Span.StartLine, op.Span.StartCol,
+				fmt.Sprintf(i18n.Of(collector).Text("operation %q.%q has %d parameters, maximum is %d including out parameters", "方法 %q.%q 有 %d 个参数，包含 out 参数在内最多允许 %d 个"),
+					iface.Name, op.Name, len(op.Params), maxFieldTag))
+		}
 		seenParams := make(map[string]bool)
 		routeKeyCount := 0
 		for _, param := range op.Params {
 			if seenParams[param.Name] {
 				collector.AddError(spanFile(param.Span, fd.Name), param.Span.StartLine, param.Span.StartCol,
-					fmt.Sprintf("duplicate parameter name %q in operation %q.%q",
+					fmt.Sprintf(i18n.Of(collector).Text("duplicate parameter name %q in operation %q.%q", "参数名 %q 在方法 %q.%q 中重复"),
 						param.Name, iface.Name, op.Name))
 			}
 			seenParams[param.Name] = true
@@ -364,7 +382,7 @@ func (p *DescriptorPool) validateInterface(fd *FileDescriptor, currentNs string,
 		}
 		if routeKeyCount > 1 {
 			collector.AddWarning(spanFile(op.Span, fd.Name), op.Span.StartLine, op.Span.StartCol,
-				fmt.Sprintf("operation %q.%q declares multiple routekey parameters", iface.Name, op.Name))
+				fmt.Sprintf(i18n.Of(collector).Text("operation %q.%q declares multiple routekey parameters", "方法 %q.%q 声明了多个 routekey 参数"), iface.Name, op.Name))
 		}
 	}
 }
@@ -387,10 +405,21 @@ func (p *DescriptorPool) validateDefaultValue(
 	if c := p.lookupConst(fd, currentNs, raw); c != nil {
 		if !typesCompatibleForDefault(t, c.Type) {
 			collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-				fmt.Sprintf("incompatible default value %q (const of type %s) for %s of type %s",
+				fmt.Sprintf(i18n.Of(collector).Text("incompatible default value %q (const of type %s) for %s of type %s", "默认值 %q（类型为 %s 的常量）与 %s 的类型 %s 不兼容"),
 					raw, c.Type.TypeName(), subject, t.TypeName()))
+			return
 		}
-		return
+		// Check the final value against the destination even for narrowing,
+		// sign changes and references through several constants.
+		resolved, err := p.resolveLiteral(fd, currentNs, raw)
+		if err != nil {
+			collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol, err.Error())
+			return
+		}
+		if b, ok := t.(*ast.BuiltinType); ok && (b.Kind == ast.KindString || b.Kind == ast.KindBool) {
+			return
+		}
+		raw = resolved
 	}
 
 	switch v := t.(type) {
@@ -399,34 +428,49 @@ func (p *DescriptorPool) validateDefaultValue(
 		case ast.KindBool:
 			if raw != "true" && raw != "false" {
 				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-					fmt.Sprintf("incompatible default value %q for bool %s (expected true or false)", raw, subject))
+					fmt.Sprintf(i18n.Of(collector).Text("incompatible default value %q for bool %s (expected true or false)", "默认值 %q 与布尔类型 %s 不兼容（应为 true 或 false）"), raw, subject))
 			}
 		case ast.KindString:
 			if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
 				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-					fmt.Sprintf("incompatible default value %q for string %s (expected string literal)", raw, subject))
+					fmt.Sprintf(i18n.Of(collector).Text("incompatible default value %q for string %s (expected string literal)", "默认值 %q 与字符串类型 %s 不兼容（应为字符串字面量）"), raw, subject))
 			}
 		case ast.KindByte, ast.KindShort, ast.KindInt, ast.KindLong:
+			var err error
+			name := v.TypeName()
 			if v.IsUnsigned {
+				bits := v.UnsignedBits()
+				name = map[int]string{8: "unsigned byte", 16: "unsigned short", 32: "unsigned int"}[bits]
 				if strings.HasPrefix(raw, "-") {
 					collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-						fmt.Sprintf("negative default value %q for %s (%s)", raw, v.TypeName(), subject))
+						fmt.Sprintf(i18n.Of(collector).Text("negative default value %q for %s (%s)", "默认值 %q 不能为负数，类型为 %s（%s）"), raw, name, subject))
 					return
 				}
-				if _, err := strconv.ParseUint(raw, 0, 64); err != nil {
-					collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-						fmt.Sprintf("incompatible default value %q for integer %s (%s)", raw, v.TypeName(), subject))
-				}
+				_, err = strconv.ParseUint(raw, 0, bits)
 			} else {
-				if _, err := strconv.ParseInt(raw, 0, 64); err != nil {
-					collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-						fmt.Sprintf("incompatible default value %q for integer %s (%s)", raw, v.TypeName(), subject))
-				}
+				bits := map[ast.BuiltinKind]int{ast.KindByte: 8, ast.KindShort: 16, ast.KindInt: 32, ast.KindLong: 64}[v.Kind]
+				_, err = strconv.ParseInt(raw, 0, bits)
+			}
+			if err != nil {
+				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
+					fmt.Sprintf(i18n.Of(collector).Text("incompatible default value %q for integer %s (%s): invalid or out of range", "默认值 %q 与整数类型 %s（%s）不兼容，值无效或超出范围"), raw, name, subject))
 			}
 		case ast.KindFloat, ast.KindDouble:
-			if f, err := strconv.ParseFloat(raw, 64); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			raw = decimalFloatInput(raw)
+			bits := 64
+			if v.Kind == ast.KindFloat {
+				bits = 32
+			}
+			f, err := strconv.ParseFloat(raw, bits)
+			// ParseFloat silently rounds extremely small nonzero inputs to zero.
+			// Check the significand, not the exponent (0e-50 is a valid zero).
+			significand, _, _ := strings.Cut(strings.ToLower(raw), "e")
+			if err == nil && f == 0 && strings.ContainsAny(significand, "123456789") {
 				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-					fmt.Sprintf("incompatible default value %q for floating-point %s (%s)", raw, v.TypeName(), subject))
+					fmt.Sprintf(i18n.Of(collector).Text("floating-point default %q underflows to zero for %s (%s)", "浮点默认值 %q 在 %s（%s）中下溢为零"), raw, v.TypeName(), subject))
+			} else if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
+					fmt.Sprintf(i18n.Of(collector).Text("incompatible default value %q for floating-point %s (%s)", "默认值 %q 与浮点类型 %s（%s）不兼容"), raw, v.TypeName(), subject))
 			}
 		}
 
@@ -436,22 +480,45 @@ func (p *DescriptorPool) validateDefaultValue(
 			if v.ResolvedEnum == nil {
 				return
 			}
-			// Accept integer literal or valid member of this enum (bare or scoped).
-			if _, err := strconv.ParseInt(raw, 0, 64); err == nil {
-				return
-			}
-			if !enumHasMember(v.ResolvedEnum, raw) {
+			if enumDefaultName(v.ResolvedEnum, raw) == "" {
 				collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-					fmt.Sprintf("incompatible default value %q for enum %s (%s)", raw, v.ResolvedSID, subject))
+					fmt.Sprintf(i18n.Of(collector).Text("incompatible default value %q for enum %s (%s)", "默认值 %q 与枚举 %s（%s）不兼容"), raw, v.ResolvedSID, subject))
 			}
 		case ast.ResolvedStruct:
 			collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-				fmt.Sprintf("struct %s (%s) cannot have a default value %q", v.ResolvedSID, subject, raw))
+				fmt.Sprintf(i18n.Of(collector).Text("struct %s (%s) cannot have a default value %q", "结构体 %s（%s）不能设置默认值 %q"), v.ResolvedSID, subject, raw))
 		}
 
 	case *ast.VectorType, *ast.MapType:
 		collector.AddError(spanFile(span, fd.Name), span.StartLine, span.StartCol,
-			fmt.Sprintf("container type %s (%s) cannot have a default value %q", t.TypeName(), subject, raw))
+			fmt.Sprintf(i18n.Of(collector).Text("container type %s (%s) cannot have a default value %q", "容器类型 %s（%s）不能设置默认值 %q"), t.TypeName(), subject, raw))
+	}
+}
+
+// A compatible integer constant can be written in hex. Backends which
+// suffix floating literals with F or D would otherwise change the integer.
+func decimalFloatInput(raw string) string {
+	if n, err := strconv.ParseInt(raw, 0, 64); err == nil {
+		return strconv.FormatInt(n, 10)
+	}
+	return raw
+}
+
+func (p *DescriptorPool) resolveLiteral(fd *FileDescriptor, namespace, value string) (string, error) {
+	seen := make(map[*ast.Const]bool)
+	for {
+		c := p.lookupConst(fd, namespace, value)
+		if c == nil {
+			return value, nil
+		}
+		if seen[c] {
+			return "", fmt.Errorf("cyclic constant reference %s in %s", value, namespace)
+		}
+		seen[c] = true
+		if ns, _, ok := strings.Cut(value, "::"); ok {
+			namespace = ns
+		}
+		value = c.Value
 	}
 }
 
@@ -483,7 +550,7 @@ func typesCompatibleForDefault(target, source ast.Type) bool {
 		if tb.Kind == sb.Kind {
 			return true
 		}
-		// Allow integer widening and integer -> float/double consts
+		// Integer conversions are range-checked after resolving references.
 		if isIntegerKind(tb.Kind) && isIntegerKind(sb.Kind) {
 			return true
 		}
@@ -508,44 +575,28 @@ func isIntegerKind(k ast.BuiltinKind) bool {
 	}
 }
 
-func enumHasMember(e *ast.Enum, raw string) bool {
-	if e == nil || raw == "" || raw[0] == '"' {
-		return false
+// Numeric defaults must denote a declared member. For aliases use the
+// first declaration, while symbolic defaults retain their specified name.
+func enumDefaultName(e *ast.Enum, raw string) string {
+	if e == nil || raw == "" {
+		return ""
 	}
-	// Strip optional leading namespace and/or enum name prefix:
-	//   MEMBER
-	//   EnumName::MEMBER
-	//   Ns::MEMBER
-	//   Ns::EnumName::MEMBER
-	parts := strings.Split(raw, "::")
-	memberName := parts[len(parts)-1]
-
-	// If qualified, check prefix matches enum's namespace and/or enum name.
-	if len(parts) == 2 {
-		enumNs := ""
-		if idx := strings.LastIndex(e.SID, "::"); idx >= 0 {
-			enumNs = e.SID[:idx]
+	n, err := strconv.ParseInt(raw, 0, 64)
+	name := raw
+	if i := strings.LastIndex(raw, "::"); i >= 0 {
+		prefix := raw[:i]
+		ns, _, _ := strings.Cut(e.SID, "::")
+		if prefix != e.Name && prefix != ns && prefix != e.SID {
+			return ""
 		}
-		if parts[0] != e.Name && parts[0] != enumNs {
-			return false
-		}
-	} else if len(parts) >= 3 {
-		enumNs := ""
-		if idx := strings.LastIndex(e.SID, "::"); idx >= 0 {
-			enumNs = e.SID[:idx]
-		}
-		prefixNs := strings.Join(parts[:len(parts)-2], "::")
-		if prefixNs != enumNs || parts[len(parts)-2] != e.Name {
-			return false
-		}
+		name = raw[i+2:]
 	}
-
 	for _, m := range e.Members {
-		if m.Name == memberName {
-			return true
+		if m.Name == name || (err == nil && m.Value == n) {
+			return m.Name
 		}
 	}
-	return false
+	return ""
 }
 
 func spanFile(span ast.SourceSpan, fallback string) string {
@@ -555,10 +606,10 @@ func spanFile(span ast.SourceSpan, fallback string) string {
 	return fallback
 }
 
-// FreeTagRange represents an inclusive range [Start, End] of unused field tags (End == -1 means unbounded/max).
+// FreeTagRange represents an inclusive range [Start, End] of unused field tags (End == -1 means protocol maximum).
 type FreeTagRange struct {
 	Start int
-	End   int // -1 means "max" (open-ended)
+	End   int // -1 means "max" (255)
 }
 
 func (r FreeTagRange) String() string {
@@ -571,7 +622,7 @@ func (r FreeTagRange) String() string {
 	return fmt.Sprintf("%d-%d", r.Start, r.End)
 }
 
-// ComputeFreeTags returns the sorted unused non-negative field tag ranges for a struct
+// ComputeFreeTags returns the sorted unused wire field tag ranges for a struct
 // (mirroring `protoc --print_free_field_numbers`).
 func ComputeFreeTags(s *ast.Struct) []FreeTagRange {
 	if s == nil {
@@ -580,7 +631,7 @@ func ComputeFreeTags(s *ast.Struct) []FreeTagRange {
 	used := make([]int, 0, len(s.Fields))
 	seen := make(map[int]bool, len(s.Fields))
 	for _, f := range s.Fields {
-		if f.Tag >= 0 && !seen[f.Tag] {
+		if f.Tag >= 0 && f.Tag <= maxFieldTag && !seen[f.Tag] {
 			seen[f.Tag] = true
 			used = append(used, f.Tag)
 		}
@@ -595,7 +646,9 @@ func ComputeFreeTags(s *ast.Struct) []FreeTagRange {
 		}
 		next = tag + 1
 	}
-	ranges = append(ranges, FreeTagRange{Start: next, End: -1})
+	if next <= maxFieldTag {
+		ranges = append(ranges, FreeTagRange{Start: next, End: -1})
+	}
 	return ranges
 }
 

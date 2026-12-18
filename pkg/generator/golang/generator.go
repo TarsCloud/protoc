@@ -15,12 +15,14 @@ package golang
 import (
 	"fmt"
 	"go/format"
+	"go/token"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 	"github.com/TarsCloud/protoc/pkg/generator/golang/internal/classic"
@@ -61,13 +63,36 @@ func NewCodeGenerator() compiler.CodeGenerator {
 			if req.Option("compat", "") == "tars2go" {
 				return classic.Generate(req, ctx)
 			}
+			inputs := req.PrimaryFiles
+			if len(inputs) == 0 && req.File != nil {
+				inputs = []*compiler.FileDescriptor{req.File}
+			}
+			if len(inputs) > 0 && inputs[0] == req.File {
+				if err := checkPackageCycles(inputs); err != nil {
+					return err
+				}
+			}
 			g := NewGenerator("")
+			if err := req.CheckFieldNames("Go", g.toGoExported, "ReadFrom", "WriteTo", "ReadBlock", "WriteBlock", "ResetDefault"); err != nil {
+				return err
+			}
 			if mod := req.Option("module", req.Option("import_prefix", "")); mod != "" {
 				g.SetModulePrefix(mod)
 			}
-			files, err := g.GenerateFiles(req.Document, req.BaseName)
+			doc, err := req.ResolvedDocument(true)
 			if err != nil {
 				return err
+			}
+			files, err := g.GenerateFiles(doc, req.BaseName)
+			if err != nil {
+				return err
+			}
+			for path, data := range files {
+				marker, err := req.SourceMarker(path, "//")
+				if err != nil {
+					return err
+				}
+				files[path] = append([]byte(marker), data...)
 			}
 			return compiler.WriteFileMap(ctx, files)
 		},
@@ -96,7 +121,7 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 func (g *Generator) GenerateFiles(doc *ast.Document, baseName string) (map[string][]byte, error) {
 	g.indexDocument(doc)
 	out := make(map[string][]byte, len(doc.Namespaces))
-	for _, ns := range doc.Namespaces {
+	for _, ns := range doc.MergedNamespaces() {
 		rel, data, err := g.renderNamespace(doc, ns, baseName)
 		if err != nil {
 			return nil, err
@@ -262,6 +287,17 @@ func (g *Generator) customTypeNamespace(ct *ast.CustomType, currentNs string) st
 	return ""
 }
 
+// IDL package paths are lowercase. A mixed-case alias cannot collide
+// with another normalized IDL package, even when it is generated separately.
+func importName(owner string) string {
+	pkg := strings.ToLower(owner)
+	switch pkg {
+	case "bytes", "context", "json", "fmt", "tars", "model", "codec", "basef", "requestf", "tup", "current", "endpoint", "tools":
+		return "idlPkg_" + pkg
+	}
+	return pkg
+}
+
 func (g *Generator) renderNamespace(doc *ast.Document, ns *ast.Namespace, baseName string) (string, []byte, error) {
 	var sb strings.Builder
 
@@ -300,7 +336,11 @@ func (g *Generator) renderNamespace(doc *ast.Document, ns *ast.Namespace, baseNa
 			if g.modulePrefix != "" {
 				importPath = g.modulePrefix + "/" + ext
 			}
-			sb.WriteString(fmt.Sprintf("\t%q\n", importPath))
+			if alias := importName(ext); alias != ext {
+				fmt.Fprintf(&sb, "\t%s %q\n", alias, importPath)
+			} else {
+				fmt.Fprintf(&sb, "\t%q\n", importPath)
+			}
 		}
 	}
 	sb.WriteString(")\n\n")
@@ -325,7 +365,7 @@ func (g *Generator) renderNamespace(doc *ast.Document, ns *ast.Namespace, baseNa
 		sb.WriteString("// Constants\n")
 		sb.WriteString("const (\n")
 		for _, c := range ns.Consts {
-			sb.WriteString(fmt.Sprintf("\t%s %s = %s\n", g.toGoExported(c.Name), g.toGoTypeWithNs(c.Type, ns.Name), c.Value))
+			sb.WriteString(fmt.Sprintf("\t%s %s = %s\n", g.toGoExported(c.Name), g.toGoTypeWithNs(c.Type, ns.Name), g.getGoDefault(&ast.Field{Type: c.Type, HasDefault: true, DefaultValue: c.Value}, ns.Name)))
 		}
 		sb.WriteString(")\n\n")
 	}
@@ -351,7 +391,7 @@ func (g *Generator) renderNamespace(doc *ast.Document, ns *ast.Namespace, baseNa
 	src := []byte(sb.String())
 	formatted, err := format.Source(src)
 	if err != nil {
-		return "", nil, fmt.Errorf("go/format generated code for %s: %w\n--- source ---\n%s", baseName, err, string(src))
+		return "", nil, i18n.Errorf("go/format generated code for %s: %w\n--- source ---\n%s", "使用 go/format 格式化 %s 的生成代码失败: %w\\n--- 源码 ---\\n%s", baseName, err, string(src))
 	}
 
 	relPath := strings.ToLower(ns.Name) + "/" + baseName + ".go"
@@ -377,11 +417,7 @@ func (g *Generator) generateStruct(s *ast.Struct, currentNs string) string {
 	g.vc = 0
 
 	// Sort fields by Tag for wire compatibility without mutating AST.
-	sortedFields := make([]*ast.Field, len(s.Fields))
-	copy(sortedFields, s.Fields)
-	sort.SliceStable(sortedFields, func(i, j int) bool {
-		return sortedFields[i].Tag < sortedFields[j].Tag
-	})
+	sortedFields := s.WireFields()
 
 	// Struct definition
 	sb.WriteString(fmt.Sprintf("// %s struct\n", s.Name))
@@ -1100,7 +1136,7 @@ func (g *Generator) toGoTypeWithNs(t ast.Type, currentNs string) string {
 	case *ast.CustomType:
 		owner := g.customTypeNamespace(v, currentNs)
 		if owner != "" && currentNs != "" && !strings.EqualFold(owner, currentNs) {
-			return strings.ToLower(owner) + "." + v.TypeName_
+			return importName(owner) + "." + v.TypeName_
 		}
 		return v.TypeName_
 	}
@@ -1128,7 +1164,7 @@ func (g *Generator) getGoDefault(f *ast.Field, currentNs string) string {
 				}
 			}
 			if enumNs != "" && currentNs != "" && !strings.EqualFold(enumNs, currentNs) {
-				return strings.ToLower(enumNs) + "." + e.Name + "_" + val
+				return importName(enumNs) + "." + e.Name + "_" + val
 			}
 			return e.Name + "_" + val
 		}
@@ -1217,4 +1253,93 @@ func (g *Generator) getWriteFunc(bt *ast.BuiltinType) string {
 		return "WriteString"
 	}
 	return "WriteInt32"
+}
+
+// Reject implicit build constraints even on hosts where the file is enabled.
+// Keep the platform list in sync with the Go toolchain’s internal/syslist.
+func checkGoFilename(name string) error {
+	stem := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+	first, _, _ := strings.Cut(stem, ".")
+	suffix := ""
+	if i := strings.LastIndexByte(first, '_'); i >= 0 {
+		suffix = first[i+1:]
+	}
+	switch suffix {
+	case "aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js", "linux", "nacl", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos",
+		"386", "amd64", "amd64p32", "arm", "armbe", "arm64", "arm64be", "loong64", "mips", "mipsle", "mips64", "mips64le", "mips64p32", "mips64p32le", "ppc", "ppc64", "ppc64le", "riscv", "riscv64", "s390", "s390x", "sparc", "sparc64", "wasm":
+	default:
+		if !strings.HasPrefix(stem, ".") && !strings.HasPrefix(stem, "_") && !strings.HasSuffix(stem, "_test") {
+			return nil
+		}
+	}
+	return i18n.Errorf("Go build may ignore %s.go: rename %s and update includes", "Go 构建可能忽略 %s.go，请重命名 %s 并更新包含路径", stem, name)
+}
+
+// Acyclic includes can still induce a package cycle when files reopen a
+// module. Use the same type traversal as the import renderer, not include edges.
+func checkPackageCycles(inputs []*compiler.FileDescriptor) error {
+	edges := map[string][]string{}
+	seen := map[*compiler.FileDescriptor]bool{}
+	var files []*compiler.FileDescriptor
+	for _, fd := range inputs {
+		for _, file := range append([]*compiler.FileDescriptor{fd}, fd.TransitiveDeps...) {
+			if !seen[file] {
+				seen[file] = true
+				files = append(files, file)
+			}
+		}
+	}
+	modules := map[string]string{}
+	for _, file := range files {
+		if err := checkGoFilename(file.Name); err != nil {
+			return err
+		}
+		g := NewGenerator("")
+		g.indexDocument(file.Document)
+		for _, ns := range file.Document.Namespaces {
+			pkg := strings.ToLower(ns.Name)
+			if pkg == "main" || pkg == "_" || token.Lookup(pkg).IsKeyword() {
+				return i18n.Errorf("Go module %q maps to unusable package %q: rename the IDL module", "Go 模块 %q 映射到了不可用的包 %q，请重命名 IDL 模块", ns.Name, pkg)
+			}
+			if prior, ok := modules[pkg]; ok && prior != ns.Name {
+				return i18n.Errorf("Go package %q conflicts: modules %s and %s differ only in case", "Go 包 %q 冲突，模块 %s 和 %s 仅大小写不同", pkg, prior, ns.Name)
+			}
+			modules[pkg] = ns.Name
+			edges[pkg] = append(edges[pkg], g.collectExternalNamespaces(ns)...)
+		}
+	}
+	active := map[string]int{}
+	done := map[string]bool{}
+	var chain []string
+	var visit func(string) error
+	visit = func(pkg string) error {
+		if done[pkg] {
+			return nil
+		}
+		if i, ok := active[pkg]; ok {
+			return i18n.Errorf("Go package import cycle: %s; move shared types to a separate module", "Go 包循环导入: %s，请将共享类型移到独立模块", strings.Join(append(chain[i:], pkg), " -> "))
+		}
+		active[pkg] = len(chain)
+		chain = append(chain, pkg)
+		for _, other := range edges[pkg] {
+			if err := visit(other); err != nil {
+				return err
+			}
+		}
+		chain = chain[:len(chain)-1]
+		delete(active, pkg)
+		done[pkg] = true
+		return nil
+	}
+	var names []string
+	for name := range edges {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := visit(name); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -25,6 +25,7 @@ import (
 // Generator generates C# code
 type Generator struct {
 	baseDir string
+	request *compiler.GenerateRequest
 }
 
 // NewGenerator creates a new C# generator
@@ -44,7 +45,13 @@ func NewCodeGenerator() compiler.CodeGenerator {
 				return generateTup(req, ctx)
 			}
 			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+				doc, err := req.ResolvedDocument(true)
+				if err != nil {
+					return err
+				}
+				g := NewGenerator(tmpDir)
+				g.request = req
+				return g.Generate(doc, req.BaseName)
 			})
 		},
 	}
@@ -52,7 +59,7 @@ func NewCodeGenerator() compiler.CodeGenerator {
 
 // Generate generates C# code for the document
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
-	for _, ns := range doc.Namespaces {
+	for _, ns := range doc.MergedNamespaces() {
 		if err := g.generateNamespace(doc, ns, baseName); err != nil {
 			return err
 		}
@@ -133,7 +140,7 @@ func (g *Generator) generateMainFile(ns *ast.Namespace, nsDir string, baseName s
 
 	// Write file
 	filePath := filepath.Join(nsDir, baseName+".cs")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeOwned(filePath, sb.String())
 }
 
 func (g *Generator) generateConst(consts []*ast.Const, baseName string) string {
@@ -150,6 +157,12 @@ func (g *Generator) generateConst(consts []*ast.Const, baseName string) string {
 	for _, c := range consts {
 		csType := g.toCSharpType(c.Type)
 		value := c.Value
+		if ct, ok := c.Type.(*ast.CustomType); ok && ct.ResolvedEnum != nil {
+			value = csType + "." + value
+		}
+		if bt, ok := c.Type.(*ast.BuiltinType); ok && bt.Kind == ast.KindFloat {
+			value += "f"
+		}
 		// Handle string values
 		if bt, ok := c.Type.(*ast.BuiltinType); ok && bt.Kind == ast.KindString {
 			if !strings.HasPrefix(value, "\"") {
@@ -225,15 +238,9 @@ func (g *Generator) generateWriteToMethod(s *ast.Struct, ns *ast.Namespace) stri
 	sb.WriteString("        public void WriteTo(TarsOutputStream os)\n")
 	sb.WriteString("        {\n")
 
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		fieldName := g.toCSharpFieldName(f.Name)
-		if g.isStructType(f.Type, ns) {
-			sb.WriteString(fmt.Sprintf("            os.WriteStruct(%s, %d);\n", fieldName, f.Tag))
-		} else if g.isEnumType(f.Type, ns) {
-			sb.WriteString(fmt.Sprintf("            os.Write((int)%s, %d);\n", fieldName, f.Tag))
-		} else {
-			sb.WriteString(fmt.Sprintf("            os.Write(%s, %d);\n", fieldName, f.Tag))
-		}
+		fmt.Fprintf(&sb, "            %s\n", g.writeStatement(f.Type, fieldName, f.Tag, ns))
 	}
 
 	sb.WriteString("        }\n")
@@ -250,40 +257,13 @@ func (g *Generator) generateReadFromMethod(s *ast.Struct, ns *ast.Namespace) str
 	sb.WriteString("        public void ReadFrom(TarsInputStream ist)\n")
 	sb.WriteString("        {\n")
 
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		fieldName := g.toCSharpFieldName(f.Name)
-		required := "true"
-		if !f.IsRequired {
-			required = "false"
-		}
-
-		// Determine default value for Read
 		defaultVal := g.getTypeDefault(f.Type)
 		if f.HasDefault {
 			defaultVal = g.getCSharpDefault(f, ns)
 		}
-
-		csType := g.toCSharpType(f.Type)
-
-		// Check if this is a struct type that needs special handling
-		if g.isStructType(f.Type, ns) {
-			sb.WriteString(fmt.Sprintf("            %s = ist.Read<%s>(%d, %s);\n",
-				fieldName, csType, f.Tag, required))
-		} else if g.isEnumType(f.Type, ns) {
-			fmt.Fprintf(&sb, "            %s = (%s)ist.Read((int)%s, %d, %s);\n", fieldName, csType, defaultVal, f.Tag, required)
-		} else if csType == "byte[]" {
-			fmt.Fprintf(&sb, "            %s = ist.ReadBytes(%d, %s);\n", fieldName, f.Tag, required)
-		} else if g.isVectorType(f.Type) {
-			sb.WriteString(fmt.Sprintf("            %s = ist.ReadList<%s>(%d, %s);\n",
-				fieldName, g.getVectorElementType(f.Type), f.Tag, required))
-		} else if g.isMapType(f.Type) {
-			kt, vt := g.getMapKeyValueTypes(f.Type)
-			sb.WriteString(fmt.Sprintf("            %s = ist.ReadMap<%s, %s>(%d, %s);\n",
-				fieldName, kt, vt, f.Tag, required))
-		} else {
-			sb.WriteString(fmt.Sprintf("            %s = ist.Read(%s, %d, %s);\n",
-				fieldName, g.typedDefault(f.Type, defaultVal), f.Tag, required))
-		}
+		fmt.Fprintf(&sb, "            %s = %s;\n", fieldName, g.readExpression(f.Type, f.Tag, f.IsRequired, defaultVal, ns))
 	}
 
 	sb.WriteString("        }\n")
@@ -399,9 +379,11 @@ func (g *Generator) generateCodecFile(ns *ast.Namespace, nsDir string) error {
         private readonly MemoryStream _stream;
         private readonly BinaryWriter _writer;
 
-        public TarsOutputStream()
+        public TarsOutputStream() : this(new MemoryStream()) {}
+
+        public TarsOutputStream(MemoryStream stream)
         {
-            _stream = new MemoryStream();
+            _stream = stream;
             _writer = new BinaryWriter(_stream);
         }
 
@@ -556,12 +538,19 @@ func (g *Generator) generateCodecFile(ns *ast.Namespace, nsDir string) error {
         public void WriteStruct<T>(T val, int tag) where T : class
         {
             WriteHead(10, tag);
-            if (val != null)
-            {
-                var method = val.GetType().GetMethod("WriteTo");
-                method?.Invoke(val, new object[] { this });
-            }
+            if (val != null) WriteFields(val);
             WriteHead(11, 0);
+        }
+
+        // Each module owns a codec class. Pass the same backing stream to
+        // foreign models so nested fields keep their original tags.
+        private void WriteFields(object val)
+        {
+            var method = val?.GetType().GetMethod("WriteTo");
+            if (method == null) throw new InvalidOperationException("Unsupported or null Tars element");
+            var type = method.GetParameters()[0].ParameterType;
+            var stream = type == typeof(TarsOutputStream) ? this : Activator.CreateInstance(type, _stream);
+            method.Invoke(val, new object[] { stream });
         }
 
         private void WriteAny<T>(T val, int tag)
@@ -577,14 +566,26 @@ func (g *Generator) generateCodecFile(ns *ast.Namespace, nsDir string) error {
                 case float f: Write(f, tag); break;
                 case double d: Write(d, tag); break;
                 case string str: Write(str, tag); break;
-                default:
-                    var method = val?.GetType().GetMethod("WriteTo");
-                    if (method != null)
+                case Enum e: Write(Convert.ToInt32(e), tag); break;
+                case byte[] bytes: Write(bytes, tag); break;
+                case System.Collections.IList list:
+                    WriteHead(9, tag);
+                    Write(list.Count, 0);
+                    foreach (var item in list) WriteAny(item, 0);
+                    break;
+                case System.Collections.IDictionary map:
+                    WriteHead(8, tag);
+                    Write(map.Count, 0);
+                    foreach (System.Collections.DictionaryEntry entry in map)
                     {
-                        WriteHead(10, tag);
-                        method.Invoke(val, new object[] { this });
-                        WriteHead(11, 0);
+                        WriteAny(entry.Key, 0);
+                        WriteAny(entry.Value, 1);
                     }
+                    break;
+                default:
+                    WriteHead(10, tag);
+                    WriteFields(val);
+                    WriteHead(11, 0);
                     break;
             }
         }
@@ -645,10 +646,14 @@ func (g *Generator) generateCodecFile(ns *ast.Namespace, nsDir string) error {
         private readonly byte[] _buffer;
         private int _position;
 
-        public TarsInputStream(byte[] buffer)
+        public int Position => _position;
+        public TarsInputStream(byte[] buffer) : this(buffer, 0) {}
+
+        public TarsInputStream(byte[] buffer, int position)
         {
             _buffer = buffer ?? throw new ArgumentNullException(nameof(buffer));
-            _position = 0;
+            if ((uint)position > (uint)buffer.Length) throw new ArgumentOutOfRangeException(nameof(position));
+            _position = position;
         }
 
         public bool Read(bool defaultVal, int tag, bool isRequire)
@@ -806,12 +811,7 @@ func (g *Generator) generateCodecFile(ns *ast.Namespace, nsDir string) error {
             var head = ReadHead();
             if (head.Type != 10) throw new TarsDecodeException($"Type mismatch: expected struct, got type={head.Type}");
 
-            var result = new T();
-            var method = typeof(T).GetMethod("ReadFrom");
-            method?.Invoke(result, new object[] { this });
-
-            SkipToStructEnd();
-            return result;
+            return (T)ReadFields(typeof(T));
         }
 
         public List<T> ReadList<T>(int tag, bool isRequire)
@@ -871,26 +871,65 @@ func (g *Generator) generateCodecFile(ns *ast.Namespace, nsDir string) error {
 
         private T ReadElement<T>(int tag)
         {
-            var type = typeof(T);
-            if (type == typeof(bool)) return (T)(object)Read(false, tag, true);
-            if (type == typeof(sbyte)) return (T)(object)Read((sbyte)0, tag, true);
-            if (type == typeof(byte)) return (T)(object)Read((byte)0, tag, true);
-            if (type == typeof(short)) return (T)(object)Read((short)0, tag, true);
-            if (type == typeof(int)) return (T)(object)Read(0, tag, true);
-            if (type == typeof(long)) return (T)(object)Read(0L, tag, true);
-            if (type == typeof(float)) return (T)(object)Read(0f, tag, true);
-            if (type == typeof(double)) return (T)(object)Read(0d, tag, true);
-            if (type == typeof(string)) return (T)(object)Read("", tag, true);
+            return (T)ReadElement(typeof(T), tag);
+        }
+
+        private object ReadElement(Type type, int tag)
+        {
+            if (type.IsEnum) return Enum.ToObject(type, Read(0, tag, true));
+            if (type == typeof(byte[])) return ReadBytes(tag, true);
+            if (type.IsGenericType)
+            {
+                Type shape = type.GetGenericTypeDefinition();
+                Type[] args = type.GetGenericArguments();
+                bool list = shape == typeof(List<>);
+                if (!list && shape != typeof(Dictionary<,>))
+                    throw new TarsDecodeException("Unsupported Tars container");
+                if (!SkipToTag(tag) || ReadHead().Type != (list ? 9 : 8))
+                    throw new TarsDecodeException("Missing or invalid nested container");
+                int count = Read(0, 0, true);
+                if (count < 0) throw new TarsDecodeException("Negative container size");
+                object container = Activator.CreateInstance(type);
+                for (int i = 0; i < count; i++)
+                {
+                    object item = ReadElement(args[0], 0);
+                    if (list) ((System.Collections.IList)container).Add(item);
+                    else ((System.Collections.IDictionary)container)[item] = ReadElement(args[1], 1);
+                }
+                return container;
+            }
+            if (type == typeof(bool)) return Read(false, tag, true);
+            if (type == typeof(sbyte)) return Read((sbyte)0, tag, true);
+            if (type == typeof(byte)) return Read((byte)0, tag, true);
+            if (type == typeof(short)) return Read((short)0, tag, true);
+            if (type == typeof(int)) return Read(0, tag, true);
+            if (type == typeof(long)) return Read(0L, tag, true);
+            if (type == typeof(float)) return Read(0f, tag, true);
+            if (type == typeof(double)) return Read(0d, tag, true);
+            if (type == typeof(string)) return Read("", tag, true);
 
             // Struct type
             if (!SkipToTag(tag)) throw new TarsDecodeException($"Required field not found: tag={tag}");
             var head = ReadHead();
             if (head.Type != 10) throw new TarsDecodeException($"Type mismatch: expected struct, got type={head.Type}");
 
-            var result = Activator.CreateInstance<T>();
-            var method = type.GetMethod("ReadFrom");
-            method?.Invoke(result, new object[] { this });
+            return ReadFields(type);
+        }
 
+        private object ReadFields(Type type)
+        {
+            var result = Activator.CreateInstance(type);
+            var method = type.GetMethod("ReadFrom");
+            if (method == null) throw new TarsDecodeException("Unsupported Tars element");
+            var streamType = method.GetParameters()[0].ParameterType;
+            if (streamType == typeof(TarsInputStream))
+                method.Invoke(result, new object[] { this });
+            else
+            {
+                var stream = Activator.CreateInstance(streamType, _buffer, _position);
+                method.Invoke(result, new object[] { stream });
+                _position = (int)streamType.GetProperty("Position").GetValue(stream);
+            }
             SkipToStructEnd();
             return result;
         }
@@ -1126,7 +1165,7 @@ func (g *Generator) generatePrxFile(ns *ast.Namespace, iface *ast.Interface, nsD
 
 	// Write file
 	filePath := filepath.Join(nsDir, iface.Name+"Prx.cs")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeOwned(filePath, sb.String())
 }
 
 func (g *Generator) generatePrxMethod(op *ast.Operation, async bool) string {
@@ -1141,11 +1180,11 @@ func (g *Generator) generatePrxMethod(op *ast.Operation, async bool) string {
 	// Build parameter list
 	var params []string
 	var asyncParams []string
-	var outParams []*ast.ParamDecl
+
 	for _, p := range op.Params {
 		csType := g.toCSharpType(p.Type)
 		if p.IsOut {
-			outParams = append(outParams, p)
+
 			params = append(params, fmt.Sprintf("out %s %s", csType, p.Name))
 		} else {
 			params = append(params, fmt.Sprintf("%s %s", csType, p.Name))
@@ -1169,18 +1208,10 @@ func (g *Generator) generatePrxMethod(op *ast.Operation, async bool) string {
 
 	// Create output stream and write parameters
 	sb.WriteString("            var os = new TarsOutputStream();\n")
-	tagIndex := 1
-	for _, p := range op.Params {
+	for i, p := range op.Params {
 		if !p.IsOut {
-			if g.isStructType(p.Type, nil) {
-				sb.WriteString(fmt.Sprintf("            os.WriteStruct(%s, %d);\n", p.Name, tagIndex))
-			} else if g.isVectorType(p.Type) || g.isMapType(p.Type) {
-				sb.WriteString(fmt.Sprintf("            os.Write(%s, %d);\n", p.Name, tagIndex))
-			} else {
-				sb.WriteString(fmt.Sprintf("            os.Write(%s, %d);\n", p.Name, tagIndex))
-			}
+			fmt.Fprintf(&sb, "            %s\n", g.writeStatement(p.Type, p.Name, i+1, nil))
 		}
-		tagIndex++
 	}
 
 	// Invoke
@@ -1190,49 +1221,13 @@ func (g *Generator) generatePrxMethod(op *ast.Operation, async bool) string {
 		sb.WriteString(fmt.Sprintf("            var ist = Invoke(\"%s\", os);\n", g.toLowerFirst(op.Name)))
 	}
 
-	// Read return value
 	if hasReturn {
-		if g.isStructType(op.ReturnType, nil) {
-			sb.WriteString(fmt.Sprintf("            var ret = ist.Read<%s>(0, true);\n", returnType))
-		} else if returnType == "byte[]" {
-			sb.WriteString("            var ret = ist.ReadBytes(0, true);\n")
-		} else if g.isVectorType(op.ReturnType) {
-			sb.WriteString(fmt.Sprintf("            var ret = ist.ReadList<%s>(0, true);\n",
-				g.getVectorElementType(op.ReturnType)))
-		} else if g.isMapType(op.ReturnType) {
-			kt, vt := g.getMapKeyValueTypes(op.ReturnType)
-			sb.WriteString(fmt.Sprintf("            var ret = ist.ReadMap<%s, %s>(0, true);\n", kt, vt))
-		} else {
-			sb.WriteString(fmt.Sprintf("            var ret = ist.Read(%s, 0, true);\n",
-				g.getTypeDefaultForRead(op.ReturnType)))
-		}
+		fmt.Fprintf(&sb, "            var ret = %s;\n", g.readExpression(op.ReturnType, 0, true, g.getTypeDefault(op.ReturnType), nil))
 	}
-
-	// Read out parameters (only for sync methods)
 	if !async {
-		for _, p := range outParams {
-			csType := g.toCSharpType(p.Type)
-			// Find the tag index for this out parameter
-			outTag := 1
-			for _, param := range op.Params {
-				if param == p {
-					break
-				}
-				outTag++
-			}
-			if g.isStructType(p.Type, nil) {
-				sb.WriteString(fmt.Sprintf("            %s = ist.Read<%s>(%d, true);\n", p.Name, csType, outTag))
-			} else if csType == "byte[]" {
-				fmt.Fprintf(&sb, "            %s = ist.ReadBytes(%d, true);\n", p.Name, outTag)
-			} else if g.isVectorType(p.Type) {
-				sb.WriteString(fmt.Sprintf("            %s = ist.ReadList<%s>(%d, true);\n",
-					p.Name, g.getVectorElementType(p.Type), outTag))
-			} else if g.isMapType(p.Type) {
-				kt, vt := g.getMapKeyValueTypes(p.Type)
-				sb.WriteString(fmt.Sprintf("            %s = ist.ReadMap<%s, %s>(%d, true);\n", p.Name, kt, vt, outTag))
-			} else {
-				sb.WriteString(fmt.Sprintf("            %s = ist.Read(%s, %d, true);\n",
-					p.Name, g.getTypeDefaultForRead(p.Type), outTag))
+		for i, p := range op.Params {
+			if p.IsOut {
+				fmt.Fprintf(&sb, "            %s = %s;\n", p.Name, g.readExpression(p.Type, i+1, true, g.getTypeDefault(p.Type), nil))
 			}
 		}
 	}
@@ -1306,7 +1301,7 @@ func (g *Generator) generateServantFile(ns *ast.Namespace, iface *ast.Interface,
 
 	// Write file
 	filePath := filepath.Join(nsDir, iface.Name+"Servant.cs")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.writeOwned(filePath, sb.String())
 }
 
 func (g *Generator) generateServantInterfaceMethod(op *ast.Operation) string {
@@ -1376,20 +1371,7 @@ func (g *Generator) generateDispatchCase(op *ast.Operation) string {
 			sb.WriteString(fmt.Sprintf("                    %s %s;\n", csType, p.Name))
 			callArgs = append(callArgs, fmt.Sprintf("out %s", p.Name))
 		} else {
-			if g.isStructType(p.Type, nil) {
-				sb.WriteString(fmt.Sprintf("                    var %s = ist.Read<%s>(%d, true);\n", p.Name, csType, tagIndex))
-			} else if csType == "byte[]" {
-				fmt.Fprintf(&sb, "                    var %s = ist.ReadBytes(%d, true);\n", p.Name, tagIndex)
-			} else if g.isVectorType(p.Type) {
-				sb.WriteString(fmt.Sprintf("                    var %s = ist.ReadList<%s>(%d, true);\n",
-					p.Name, g.getVectorElementType(p.Type), tagIndex))
-			} else if g.isMapType(p.Type) {
-				kt, vt := g.getMapKeyValueTypes(p.Type)
-				sb.WriteString(fmt.Sprintf("                    var %s = ist.ReadMap<%s, %s>(%d, true);\n", p.Name, kt, vt, tagIndex))
-			} else {
-				sb.WriteString(fmt.Sprintf("                    var %s = ist.Read(%s, %d, true);\n",
-					p.Name, g.getTypeDefaultForRead(p.Type), tagIndex))
-			}
+			fmt.Fprintf(&sb, "                    var %s = %s;\n", p.Name, g.readExpression(p.Type, tagIndex, true, g.getTypeDefault(p.Type), nil))
 			callArgs = append(callArgs, p.Name)
 		}
 		tagIndex++
@@ -1402,26 +1384,13 @@ func (g *Generator) generateDispatchCase(op *ast.Operation) string {
 		sb.WriteString(fmt.Sprintf("                    %s(%s);\n", op.Name, strings.Join(callArgs, ", ")))
 	}
 
-	// Write return value
 	if hasReturn {
-		if g.isStructType(op.ReturnType, nil) {
-			sb.WriteString("                    os.WriteStruct(result, 0);\n")
-		} else {
-			sb.WriteString("                    os.Write(result, 0);\n")
-		}
+		fmt.Fprintf(&sb, "                    %s\n", g.writeStatement(op.ReturnType, "result", 0, nil))
 	}
-
-	// Write out parameters
-	tagIndex = 1
-	for _, p := range op.Params {
+	for i, p := range op.Params {
 		if p.IsOut {
-			if g.isStructType(p.Type, nil) {
-				sb.WriteString(fmt.Sprintf("                    os.WriteStruct(%s, %d);\n", p.Name, tagIndex))
-			} else {
-				sb.WriteString(fmt.Sprintf("                    os.Write(%s, %d);\n", p.Name, tagIndex))
-			}
+			fmt.Fprintf(&sb, "                    %s\n", g.writeStatement(p.Type, p.Name, i+1, nil))
 		}
-		tagIndex++
 	}
 
 	sb.WriteString("                    break;\n")
@@ -1470,6 +1439,9 @@ func (g *Generator) toCSharpType(t ast.Type) string {
 	case *ast.MapType:
 		return fmt.Sprintf("Dictionary<%s, %s>", g.toCSharpType(v.KeyType), g.toCSharpType(v.ValueType))
 	case *ast.CustomType:
+		if v.Namespace != "" {
+			return "global::" + v.Namespace + "." + v.TypeName_
+		}
 		return v.TypeName_
 	}
 	return "object"
@@ -1523,7 +1495,10 @@ func (g *Generator) getCSharpDefault(f *ast.Field, ns *ast.Namespace) string {
 			return f.DefaultValue
 		}
 	case *ast.CustomType:
-		// Check if it's an enum reference
+		if v.ResolvedEnum != nil {
+			return g.toCSharpType(v) + "." + f.DefaultValue
+		}
+		// Unlinked ASTs may not have a resolved enum yet.
 		if ns != nil {
 			for _, e := range ns.Enums {
 				for _, m := range e.Members {
@@ -1565,7 +1540,7 @@ func (g *Generator) getTypeDefault(t ast.Type) string {
 	case *ast.MapType:
 		return fmt.Sprintf("new %s()", g.toCSharpType(t))
 	case *ast.CustomType:
-		return fmt.Sprintf("new %s()", v.TypeName_)
+		return fmt.Sprintf("new %s()", g.toCSharpType(t))
 	}
 	return ""
 }
@@ -1573,76 +1548,60 @@ func (g *Generator) getTypeDefault(t ast.Type) string {
 // Select the correct overloaded Read method even when the IDL default is 0.
 func (g *Generator) typedDefault(t ast.Type, value string) string {
 	switch g.toCSharpType(t) {
-	case "sbyte", "byte", "short", "long":
+	case "sbyte", "byte", "short", "long", "double":
 		return "(" + g.toCSharpType(t) + ")(" + value + ")"
 	}
 	return value
 }
 
-func (g *Generator) getTypeDefaultForRead(t ast.Type) string {
-	if t == nil {
-		return "0"
-	}
-
-	switch v := t.(type) {
-	case *ast.BuiltinType:
-		switch v.Kind {
-		case ast.KindBool:
-			return "false"
-		case ast.KindString:
-			return "\"\""
-		case ast.KindByte, ast.KindShort, ast.KindInt, ast.KindLong:
-			return g.typedDefault(t, "0")
-		case ast.KindFloat:
-			return "0f"
-		case ast.KindDouble:
-			return "0d"
+// Struct fields, proxy parameters and servant dispatch share the same wire
+// representation. A linked enum is an Int32 even in another IDL module.
+func (g *Generator) writeStatement(t ast.Type, value string, tag int, ns *ast.Namespace) string {
+	if _, ok := t.(*ast.CustomType); ok {
+		if !g.isEnumType(t, ns) {
+			return fmt.Sprintf("os.WriteStruct(%s, %d);", value, tag)
 		}
-	case *ast.CustomType:
-		// Enum defaults
-		return "0"
+		value = "(int)" + value
 	}
-	return "0"
+	return fmt.Sprintf("os.Write(%s, %d);", value, tag)
 }
 
-func (g *Generator) isStructType(t ast.Type, ns *ast.Namespace) bool {
-	if ct, ok := t.(*ast.CustomType); ok {
-		// If namespace is provided, check if it's an enum
-		if ns != nil {
-			for _, e := range ns.Enums {
-				if e.Name == ct.TypeName_ {
-					return false
-				}
-			}
+func (g *Generator) readExpression(t ast.Type, tag int, required bool, def string, ns *ast.Namespace) string {
+	name := g.toCSharpType(t)
+	switch t.(type) {
+	case *ast.CustomType:
+		if g.isEnumType(t, ns) {
+			return fmt.Sprintf("(%s)ist.Read((int)%s, %d, %t)", name, def, tag, required)
 		}
-		// Assume custom types that are not enums are structs
-		return true
+		return fmt.Sprintf("ist.Read<%s>(%d, %t)", name, tag, required)
+	case *ast.VectorType:
+		if name == "byte[]" {
+			return fmt.Sprintf("ist.ReadBytes(%d, %t)", tag, required)
+		}
+		return fmt.Sprintf("ist.ReadList<%s>(%d, %t)", g.getVectorElementType(t), tag, required)
+	case *ast.MapType:
+		k, v := g.getMapKeyValueTypes(t)
+		return fmt.Sprintf("ist.ReadMap<%s, %s>(%d, %t)", k, v, tag, required)
 	}
-	return false
+	return fmt.Sprintf("ist.Read(%s, %d, %t)", g.typedDefault(t, def), tag, required)
 }
 
 func (g *Generator) isEnumType(t ast.Type, ns *ast.Namespace) bool {
-	if ct, ok := t.(*ast.CustomType); ok {
-		// Check if it's an enum
-		if ns != nil {
-			for _, e := range ns.Enums {
-				if e.Name == ct.TypeName_ {
-					return true
-				}
+	ct, ok := t.(*ast.CustomType)
+	if !ok {
+		return false
+	}
+	if ct.ResolvedEnum != nil || ct.ResolvedKind == ast.ResolvedEnum {
+		return true
+	}
+	if ct.ResolvedStruct == nil && ns != nil && (ct.Namespace == "" || ct.Namespace == ns.Name) {
+		for _, e := range ns.Enums {
+			if e.Name == ct.TypeName_ {
+				return true
 			}
 		}
 	}
 	return false
-}
-
-func (g *Generator) isVectorType(t ast.Type) bool {
-	_, ok := t.(*ast.VectorType)
-	return ok
-}
-
-func (g *Generator) isMapType(t ast.Type) bool {
-	_, ok := t.(*ast.MapType)
-	return ok
 }
 
 func (g *Generator) getVectorElementType(t ast.Type) string {
@@ -1657,4 +1616,16 @@ func (g *Generator) getMapKeyValueTypes(t ast.Type) (string, string) {
 		return g.toCSharpType(mt.KeyType), g.toCSharpType(mt.ValueType)
 	}
 	return "object", "object"
+}
+
+func (g *Generator) writeOwned(path, code string) error {
+	rel, err := filepath.Rel(g.baseDir, path)
+	if err != nil {
+		return err
+	}
+	marker, err := g.request.SourceMarker(rel, "//")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(marker+code), 0644)
 }

@@ -40,8 +40,11 @@ jobs:
           go-version: '1.25.x'
           cache: false
       - run: go test ./...
+      - run: TARSC_LANG=zh go test ./...
+      - run: python3 -B test/handbook/test_runner.py RunnerTest.test_lock_mutations
       - run: bash test/compat/test_signed_release.sh
       - run: bash test/compat/test_publish.sh
+      - run: python3 -B test/compat/test_cnb.py
       - run: python3 test/compat/test_winget_review.py
       - name: Build one candidate for all tests
         env:
@@ -64,6 +67,20 @@ jobs:
           fi
           bash build.sh dist
           (cd dist && sha256sum -c checksums.txt && sha256sum -c tarsc-sdk.sha256 && sha256sum -c tarsc-compat.sha256)
+      - name: Check standalone Protobuf plugin without Tars parser tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libprotoc-dev libprotobuf-dev protobuf-compiler
+          mkdir "$RUNNER_TEMP/pb-test"
+          tar xzf dist/tarsc-compat.tar.gz -C "$RUNNER_TEMP/pb-test"
+          cd "$RUNNER_TEMP/pb-test"
+          cmake -S cpp -B build -DCMAKE_DISABLE_FIND_PACKAGE_BISON=ON -DCMAKE_DISABLE_FIND_PACKAGE_FLEX=ON
+          cmake --build build --parallel 2
+          echo 'syntax="proto3"; package demo; message Msg {} service Echo { rpc Say(Msg) returns (Msg); }' > sample.proto
+          echo 'syntax="proto3"; package other; message Msg {} service Test { rpc Say(Msg) returns (Msg); }' > test.proto
+          protoc --plugin=protoc-gen-tars="$PWD/build/bin/pb2tarscpp" --tars_out=. sample.proto test.proto
+          grep -q EchoPrx sample.tars.h
+          grep -q TestPrx test.tars.h
       - uses: actions/upload-artifact@v4
         with:
           name: tarsc-candidate
@@ -101,6 +118,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check bilingual tools and identical generated files
+        env:
+          EXPECTED_HOST: ${{ matrix.host }}
+        run: python -X utf8 test/compat/test_locale.py dist
       - name: Verify host, cache, install, generation and uninstall
         env:
           EXPECTED_HOST: ${{ matrix.host }}
@@ -167,11 +188,10 @@ jobs:
           git -C tup apply "$PWD/protoc/test/compat/p6/tup-c-copy.patch"
           cmake --build cpp/build --target tars2c tars2cs tars2oc tars2case tarsmerge --parallel 3
           (cd dist && shasum -a 256 -c tarsc-compat.sha256 && tar xzf tarsc-compat.tar.gz)
-          cmake -S dist/cpp -B compat-build -DTARS_VERSION=3.0.24 \
-            -DTARSUTIL_INCLUDE_DIR="$PWD/cpp/util/include" -DTARSTUP_INCLUDE_DIR="$PWD/cpp/servant" \
-            -DTARSUTIL_LIBRARY="$PWD/cpp/build/lib/libtarsutil.a"
-          cmake --build compat-build --parallel 3
+          mkdir -p compat-build/bin
+          for tool in tars2case tarsmerge; do cp "$TARSC_EXECUTABLE" "compat-build/bin/$tool"; done
           bash protoc/test/compat/p6/compare.sh cpp/build/bin compat-build/bin
+          export LEGACY_BIN="$PWD/compat-build/bin"
           LEGACY_TARS2C="$PWD/cpp/build/bin/tars2c" bash protoc/test/compat/p6/c-codec.sh
           bash protoc/test/compat/p6/run.sh apple
           ANDROID_TEST_CP="$PWD/java/examples/tars-native-server/build/install/tars-native-server/lib/*" bash protoc/test/compat/p6/run.sh legacy
@@ -263,6 +283,22 @@ jobs:
         run: bash scripts/release/publish.sh release
 
   # Bind release secrets directly to each job, just as in the manual retry workflow.
+  cnb:
+    needs: release
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    environment: release
+    concurrency: tarsc-cnb-maven
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Mirror signed tarsc archives to CNB Maven
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARSC_PUBLIC_KEY: ${{ vars.TARSC_PUBLIC_KEY }}
+          CNB_MAVEN_TOKEN: ${{ secrets.CNB_MAVEN_TOKEN }}
+        run: python3 scripts/release/cnb.py
   brew:
     needs: release
     if: github.ref_type == 'tag' && github.event_name == 'push'
@@ -278,8 +314,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: bash scripts/release/tap.sh
-  winget:
+  verify-winget:
     needs: release
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    uses: ./.github/workflows/verify-winget.yml
+    with:
+      tag: ${{ github.ref_name }}
+  winget:
+    needs: verify-winget
     permissions:
       contents: read
       deployments: write
@@ -294,6 +336,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/submit-winget
         with:
+          manifest_sha256: ${{ needs.verify-winget.outputs.manifest_sha256 }}
           token: ${{ secrets.WINGET_TOKEN }}
 
   verify-install:

@@ -188,14 +188,14 @@ func (g *Generator) generateStructJS(s *ast.Struct, nsName string) string {
 
 	// _writeTo method
 	sb.WriteString("    _writeTo(os) {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		sb.WriteString(fmt.Sprintf("        os.write%s(%d, this.%s);\n", g.getWriteMethod(f.Type), f.Tag, f.Name))
 	}
 	sb.WriteString("    }\n\n")
 
 	// _readFrom method
 	sb.WriteString("    _readFrom(is) {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		required := "true"
 		if !f.IsRequired {
 			required = "false"

@@ -25,8 +25,10 @@ import (
 // Generator generates Objective-C code
 type Generator struct {
 	baseDir    string
+	request    *compiler.GenerateRequest
 	prefix     string
 	modelsOnly bool
+	headers    map[string]string
 }
 
 // NewGenerator creates a new Objective-C generator
@@ -47,16 +49,43 @@ func NewCodeGenerator() compiler.CodeGenerator {
 			}
 			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
 				g := NewGenerator(tmpDir)
+				g.request = req
 				g.modelsOnly = req.BoolOption("models_only", false)
-				return g.Generate(req.Document, req.BaseName)
+				doc, err := req.ResolvedDocument(true)
+				if err != nil {
+					return err
+				}
+				g.headers = make(map[string]string)
+				if req.File != nil {
+					for _, dep := range req.File.TransitiveDeps {
+						g.indexHeaders(dep.Document, strings.TrimSuffix(filepath.Base(dep.Name), filepath.Ext(dep.Name)))
+					}
+				}
+				return g.Generate(doc, req.BaseName)
 			})
 		},
 	}
 }
 
+func (g *Generator) indexHeaders(doc *ast.Document, base string) {
+	if g.headers == nil {
+		g.headers = make(map[string]string)
+	}
+	for _, ns := range doc.Namespaces {
+		header := ns.Name + base + ".h"
+		for _, s := range ns.Structs {
+			g.headers[ns.Name+"::"+s.Name] = header
+		}
+		for _, e := range ns.Enums {
+			g.headers[ns.Name+"::"+e.Name] = header
+		}
+	}
+}
+
 // Generate generates Objective-C code for the document
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
-	for _, ns := range doc.Namespaces {
+	g.indexHeaders(doc, baseName)
+	for _, ns := range doc.MergedNamespaces() {
 		g.prefix = ns.Name
 		if err := g.generateHeader(doc, ns, baseName); err != nil {
 			return err
@@ -97,6 +126,38 @@ func (g *Generator) generateHeader(doc *ast.Document, ns *ast.Namespace, baseNam
 		sb.WriteString("\n")
 	}
 
+	// Make local enums and forward declarations visible before importing
+	// siblings. An import cannot be nested in a nullability region.
+	seen := map[string]bool{prefix + baseName + ".h": true}
+	var imports strings.Builder
+	add := func(t ast.Type) {
+		if ct, ok := t.(*ast.CustomType); ok {
+			header := g.headers[ct.ResolvedSID]
+			if header != "" && !seen[header] {
+				seen[header] = true
+				fmt.Fprintf(&imports, "#import %q\n", header)
+			}
+		}
+	}
+	for _, st := range ns.Structs {
+		for _, f := range st.Fields {
+			add(f.Type)
+		}
+	}
+	if !g.modelsOnly {
+		for _, i := range ns.Interfaces {
+			for _, op := range i.Operations {
+				add(op.ReturnType)
+				for _, p := range op.Params {
+					add(p.Type)
+				}
+			}
+		}
+	}
+	if imports.Len() > 0 {
+		sb.WriteString("NS_ASSUME_NONNULL_END\n\n" + imports.String() + "\nNS_ASSUME_NONNULL_BEGIN\n\n")
+	}
+
 	// Generate structs
 	for _, s := range ns.Structs {
 		sb.WriteString(g.generateStructHeader(s, prefix))
@@ -119,7 +180,11 @@ func (g *Generator) generateHeader(doc *ast.Document, ns *ast.Namespace, baseNam
 	}
 
 	filePath := filepath.Join(g.baseDir, prefix+baseName+".h")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	marker, err := g.request.SourceMarker(filepath.Base(filePath), "//")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filePath, []byte(marker+sb.String()), 0644)
 }
 
 func (g *Generator) generateImplementation(doc *ast.Document, ns *ast.Namespace, baseName string) error {
@@ -148,7 +213,11 @@ func (g *Generator) generateImplementation(doc *ast.Document, ns *ast.Namespace,
 
 	// Write file
 	filePath := filepath.Join(g.baseDir, prefix+baseName+".m")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	marker, err := g.request.SourceMarker(filepath.Base(filePath), "//")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filePath, []byte(marker+sb.String()), 0644)
 }
 
 func (g *Generator) generateEnumHeader(e *ast.Enum, prefix string) string {
@@ -209,14 +278,14 @@ func (g *Generator) generateStructImpl(s *ast.Struct, prefix string) string {
 
 	// __encode method
 	sb.WriteString("- (void)__encode:(TarsOutputStream *)os {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		sb.WriteString(fmt.Sprintf("    [os write:self.%s tag:%d];\n", f.Name, f.Tag))
 	}
 	sb.WriteString("}\n\n")
 
 	// __decode method
 	sb.WriteString("- (void)__decode:(TarsInputStream *)is {\n")
-	for _, f := range s.Fields {
+	for _, f := range s.WireFields() {
 		required := "YES"
 		if !f.IsRequired {
 			required = "NO"

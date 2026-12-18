@@ -1,0 +1,24 @@
+name: Verify published WinGet installs
+on:
+  push:
+    branches: [codex/tarsc-v1]
+    paths:
+      - .github/workflows/winget-install.yml
+      - .github/workflows/verify-winget.yml
+      - .github/workflows/compat.yml
+      - .github/workflows/channels.yml
+      - scripts/release/test-winget.ps1
+      - scripts/release/winget.ps1
+      - .github/actions/submit-winget/action.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.1.1', '1.1.2']
+    uses: ./.github/workflows/verify-winget.yml
+    with:
+      tag: v${{ matrix.version }}

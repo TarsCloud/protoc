@@ -48,7 +48,7 @@ func TestCompatRelease(t *testing.T) {
 		if !fs.ValidPath(h.Name) || h.Typeflag != tar.TypeReg || files[h.Name] || h.Size == 0 {
 			t.Fatalf("invalid entry %q", h.Name)
 		}
-		if strings.HasPrefix(h.Name, "cpp/tars2") && !strings.HasPrefix(h.Name, "cpp/tars2case/") {
+		if strings.HasPrefix(h.Name, "cpp/tars") {
 			t.Fatalf("retired C++ generator in archive: %s", h.Name)
 		}
 		files[h.Name] = true
@@ -56,14 +56,7 @@ func TestCompatRelease(t *testing.T) {
 	for _, name := range []string{
 		"CMakeLists.txt",
 		"LICENSE",
-		"tarsgrammar/tars.l",
-		"tarsgrammar/tars.y",
-		"tarsgrammar/prebuilt/tars.lex.cpp",
-		"tarsgrammar/prebuilt/tars.tab.cpp",
-		"tarsgrammar/prebuilt/tars.tab.hpp",
-		"tarsparse/parse.cpp",
 		"pb2tarscpp/CppPlugin.cpp",
-		"tars2case/main.cpp",
 	} {
 		if !files["cpp/"+name] {
 			t.Errorf("missing %s", name)

@@ -22,9 +22,9 @@ def locked(work, commands):
     platform = "windows-" + arch
     tool = Path(shutil.which("tarsc.exe"))
     sha = hashlib.sha256(tool.read_bytes()).hexdigest()
-    entry = {"file": "tarsc-v1.1.1-" + platform + ".zip", "sha256": "0" * 64, "binary_sha256": sha}
+    entry = {"file": "tarsc-v1.1.2-" + platform + ".zip", "sha256": "0" * 64, "binary_sha256": sha}
     lock = sdk / "tarsc.lock"
-    lock.write_text(json.dumps({"version": "1.1.1", "platforms": {platform: entry}}))
+    lock.write_text(json.dumps({"version": "1.1.2", "platforms": {platform: entry}}))
     # Exercise the compiler on PATH before populating the isolated fallback cache.
     cmd = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'\n" + commands]
     cache = work / "compiler cache"
@@ -32,7 +32,7 @@ def locked(work, commands):
                TARSC_EXECUTABLE="", TARSC_BIN="", TARSC_LANG="en")
     subprocess.run(cmd, cwd=work, env=env, check=True)
     require((work / "probe.obj").is_file(), "Missing MSVC object")
-    folder = cache / "1.1.1" / platform / sha
+    folder = cache / "1.1.2" / platform / sha
     folder.mkdir(parents=True)
     shutil.copy(tool, folder)
     wrong = work / "wrong"

@@ -2,9 +2,10 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
-## Unreleased
+## 1.1.2 (2026-12-18)
 
 - Compiler, legacy and installation commands select Chinese or English from the locale. Override with `--lang=en|zh` or `TARSC_LANG`. Generated files and machine-readable output stay unchanged.
+- Added native locale and byte-for-byte generation checks for all 14 generators on Windows, macOS and Linux. Handbook checks accept both version labels.
 
 ## 1.1.1 (2026-12-18)
 

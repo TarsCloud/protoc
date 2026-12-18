@@ -8,7 +8,7 @@
 
 [C、C#、Objective-C 和 Android 编解码](docs/other-tools.zh.md) · `tarsc --android_out=gen test/compat/p6/Sample.tars` 只生成数据类型与编解码。用 `tarsc --android_out=client:gen test/compat/p6/Sample.tars` 可额外生成轻量 RPC 客户端。
 
-**命令行语言**（开发分支）
+**命令行语言**（v1.1.2 起）
 
 `tarsc`、`tars2*` 和 `tarsmerge` 依次读取 `--lang=en|zh`、`TARSC_LANG`、`LC_ALL`、`LC_MESSAGES`、`LANG`。均未设置时，Windows 使用用户界面语言，macOS 使用首选语言。中文区域（如 `zh_CN.UTF-8`、`zh_TW`）显示简体中文，其他区域和 `C`、`POSIX` 显示英文。文件编码和生成内容不变。脚本如需匹配英文提示，可设置 `TARSC_LANG=en`。
 

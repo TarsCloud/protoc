@@ -22,11 +22,11 @@ def locked(work, commands):
     platform = "windows-" + arch
     tool = Path(shutil.which("tarsc.exe"))
     sha = hashlib.sha256(tool.read_bytes()).hexdigest()
-    entry = {"file": "tarsc-v1.1.0-" + platform + ".zip", "sha256": "0" * 64, "binary_sha256": sha}
+    entry = {"file": "tarsc-v1.1.1-" + platform + ".zip", "sha256": "0" * 64, "binary_sha256": sha}
     lock = sdk / "tarsc.lock"
-    lock.write_text(json.dumps({"version": "1.1.0", "platforms": {platform: entry}}))
+    lock.write_text(json.dumps({"version": "1.1.1", "platforms": {platform: entry}}))
     cache = work / "compiler cache"
-    folder = cache / "1.1.0" / platform / sha
+    folder = cache / "1.1.1" / platform / sha
     folder.mkdir(parents=True)
     shutil.copy(tool, folder)
     wrong = work / "wrong"

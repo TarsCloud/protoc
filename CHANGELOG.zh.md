@@ -2,10 +2,14 @@
 
 [English](CHANGELOG.md) · [兼容性说明](docs/release-notes.zh.md)
 
+## 1.1.1 (2026-12-18)
+
+- 统一各语言工具、`tars2case` 和 `tarsmerge` 的 `--version` 输出，增加联系邮箱。`tars2case --version` 现在会打印完整版本信息。
+- 新增 CNB Maven 签名包发布，新版安装脚本默认从该渠道下载。原有 v1.1.0 锁文件仍可使用。
+- 扩充跨平台、SDK 和手册示例回归测试。
+
 ## 1.1.0 (2026-12-17)
 
-- 2026-12-18 重新发布。统一各语言工具、`tars2case` 和 `tarsmerge` 的 `--version` 输出，增加联系邮箱。新版安装脚本默认从 CNB Maven 下载。
-- 同版本重发后 ZIP 和二进制摘要已变。请将 SDK 的 `tarsc.lock`、签名和离线 ZIP 同步更新，保留原锁的项目需保留原安装包。
 - 内置 C++ 协议头沿用旧版 TarsCpp 的防重复包含宏，避免混用时重复定义。
 - 修复 Windows 输入与输出位于不同盘符时的生成失败，保留同名 IDL 覆盖保护。Rust 枚举未指定默认值时使用零值。
 - 将 `tars2case` 迁入 Go 编译器。可以继续使用原命令，也可以运行 `tarsc case` 或 `tarsc --compat=tars2case`，支持 JSON 和 Web 输出。

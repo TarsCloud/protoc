@@ -2,10 +2,14 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
+## 1.1.1 (2026-12-18)
+
+- Share a version banner and contact email across language tools, `tars2case` and `tarsmerge`. The `tars2case --version` command now prints the full banner.
+- Publish signed packages to CNB Maven and use it by default in new installers. Existing v1.1.0 locks remain valid.
+- Expand cross-platform, SDK and handbook regression coverage.
+
 ## 1.1.0 (2026-12-17)
 
-- Reissued on 2026-12-18 with a shared `--version` banner and contact email for language tools, `tars2case` and `tarsmerge`. New installers default to CNB Maven.
-- Archive and executable hashes changed. Update the SDK lock, signature and offline ZIPs together. Keep the original archives for projects pinned to the previous build.
 - Keep built-in C++ protocol header guards compatible with existing TarsCpp SDKs.
 - Fixed generation across Windows drives while retaining source ownership checks. Rust enums now default to zero when no IDL default is specified.
 - Ported `tars2case` to Go. Keep using the original command or run `tarsc case` or `tarsc --compat=tars2case` for JSON and web output.

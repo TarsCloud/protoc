@@ -145,19 +145,19 @@ def baseline():
     if not selected:
         selected = next((name for name, commit in RELEASES.items()
                          if commit in info and f"版本: {name}\n" in info), None)
-    # The reissued tag cannot contain its own commit hash. Use the pinned
+    # The current release cannot contain its own commit hash. Use the pinned
     # checkout from the matching guide, retaining the original build above.
-    if not selected and "版本: 1.1.0\n" in info:
+    if not selected and "版本: 1.1.1\n" in info:
         guide = GUIDE / "getting-started.md"
         if guide.is_file():
             pin = re.search(r"^git -C protoc checkout --detach ([0-9a-f]{40})$", guide.read_text(), re.M)
             if pin and f"({pin[1]})" in info:
-                selected = "1.1.0"
-    if selected == "1.1.0":
+                selected = "1.1.1"
+    if selected in ("1.1.0", "1.1.1"):
         selected = "current"
     print(f"{info.strip()}\nsha256={digest} baseline={selected or 'unknown'}", flush=True)
     require(selected in (*RELEASES, "current", "1.1.0-dev"),
-            "Unknown compiler baseline. Set TARS_HANDBOOK_BASELINE=current, 1.1.0, 1.0.0, 1.1.0-dev or 1.1.0-dev.2.")
+            "Unknown compiler baseline. Set TARS_HANDBOOK_BASELINE=current, 1.1.1, 1.1.0, 1.0.0, 1.1.0-dev or 1.1.0-dev.2.")
     return selected
 
 

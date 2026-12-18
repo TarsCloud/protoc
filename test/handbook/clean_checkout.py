@@ -31,7 +31,7 @@ def checkout(root):
     os.environ["GOWORK"] = "off"
     subprocess.run(bash("\n".join(lines[1:])), cwd=root, check=True, timeout=600)
     revisions = subprocess.check_output(
-        ["git", "-C", "protoc", "rev-parse", "HEAD", "refs/tags/v1.1.0^{commit}"],
+        ["git", "-C", "protoc", "rev-parse", "HEAD", "refs/tags/v1.1.1^{commit}"],
         cwd=root, text=True).splitlines()
     require(len(revisions) == 2 and revisions[0] == revisions[1],
             "Unexpected compiler revision")

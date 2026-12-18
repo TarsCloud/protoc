@@ -22,6 +22,8 @@ Protect version tags and restrict the release environment to trusted `v*` tags. 
 
 After merging the complete workflow and compiler changes into TarsCloud/protoc, push a new stable tag such as `v2.0.0`. The [workflow](../.github/workflows/compat.yml) builds seven ZIPs, runs native and compatibility tests, validates the packages, signs the lock and APT index, and checks GitHub asset hashes before publishing. APT tracks Latest. Homebrew, CNB Maven and WinGet run separately after publication. Copy the released lock into consumer repositories without rebuilding.
 
+For new stable tags containing this workflow, both automatic submission and manual WinGet retries require [native verification](../.github/workflows/verify-winget.yml). Windows x64 and ARM64 runners validate the same `winget.zip`, install the matching package, refresh PATH, verify the executable SHA-256, run `tarsc --version` and `tarsc --help`, then uninstall. Submission requires both jobs to succeed and the manifest archive digest to remain unchanged. A failure leaves the public Release and other channels intact. Older tags retain their original workflows.
+
 After the tap updates, CI installs the public packages on Ubuntu and macOS. Run `gh workflow run verify-install.yml --ref main` to repeat these checks without publishing.
 
 To retry one channel, run `gh workflow run channels.yml --ref v2.0.0 -f channel=brew` or select `winget` after checking for an existing PR. Inspect failed drafts before retrying. Never move an existing tag. Publish fixes under a higher patch version.

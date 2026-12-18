@@ -2,6 +2,10 @@
 
 [中文详细记录](CHANGELOG.zh.md) · [English changelog](CHANGELOG.md)
 
+## 未发布
+
+- 正式发布和手动重试 WinGet 时，先验证 Windows x64 和 ARM64 原生安装、运行和卸载。两项通过后，使用相同的清单提交微软审核。
+
 ## v1.1.2 (2026-12-18)
 
 - 编译器、兼容命令和安装管理命令根据系统语言显示中文或英文。可用 `--lang=en|zh` 或 `TARSC_LANG` 覆盖。生成文件和机器可读输出保持不变。

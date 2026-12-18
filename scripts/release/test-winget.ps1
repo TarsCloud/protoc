@@ -24,7 +24,7 @@ if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
     Expand-Archive deps.zip deps
     $deps = (Get-ChildItem "deps/$arch" -File -Recurse -Include *.appx,*.msix).FullName
     Invoke-WebRequest "$cli/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle" -OutFile cli.msixbundle
-    Add-AppxPackage -Path ./cli.msixbundle -DependencyPath $deps
+    Add-AppxPackage -Path ./cli.msixbundle -DependencyPath $deps -ForceApplicationShutdown
     $env:Path += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
     if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
         $env:Path += ';' + (Get-AppxPackage Microsoft.DesktopAppInstaller).InstallLocation

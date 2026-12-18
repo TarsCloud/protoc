@@ -43,7 +43,9 @@ curl -fL "https://maven.cnb.cool/tarsyun/tarsc/-/packages/tars/tarsc/$version/ta
 
 ## WinGet review tracking
 
-After submission, the Actions summary and the `winget-catalog` deployment record contain the upstream PR link. The default branch checks active submissions every six hours. Author feedback, validation failures and unmerged closures create or update one Issue per version in this repository. Respond on the Microsoft PR. See [Microsoft's review labels](https://learn.microsoft.com/en-us/windows/package-manager/package/repository).
+After submission, the Actions summary and the `winget-catalog` deployment record contain the upstream PR link. The default branch checks active submissions hourly at minute 25. Author feedback, validation failures and unmerged closures create or update one Issue per version in this repository. Respond on the Microsoft PR. See [Microsoft's review labels](https://learn.microsoft.com/en-us/windows/package-manager/package/repository).
+
+To request notifications for a group of PRs, set the optional repository variable `WINGET_WATCH` to JSON with the author login `owner`, a timezone-aware `start` and a `targets` array. Each target specifies the PR number `pr`, the bare `version` and the author's issue comment ID `comment`. A local GitHub Issue mentions the author on changes and sends one combined reminder for unanswered PRs after 24 hours from the later of the start and the respective comment. The workflow never posts to Microsoft. Closing the summary Issue stops notifications for that group. It closes automatically when all PRs finish.
 
 The tracker checks Microsoft’s `license/cla` result on the current PR head. Only an explicit unsigned result prompts a signature. If the check passes but `Needs-CLA` remains, wait for a maintainer to remove the label. Inconclusive checks are retried. While waiting, the tracker updates existing bot Issues without opening new ones. Validation still requires moderator approval.
 

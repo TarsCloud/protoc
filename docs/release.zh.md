@@ -75,7 +75,9 @@ curl -fL "https://maven.cnb.cool/tarsyun/tarsc/-/packages/tars/tarsc/$version/ta
 
 ## WinGet 审核跟踪
 
-提交工具返回的 PR 链接会写入 Actions 摘要和 [GitHub Deployments](https://github.com/TarsCloud/protoc/deployments) 的 `winget-catalog` 环境。每个 PR 单独记录。跟踪工作流合入默认分支后，计划在北京时间每天 02:17、08:17、14:17 和 20:17 检查，实际启动时间取决于 GitHub 调度。查询使用仓库的 `GITHUB_TOKEN`，无需向定时任务提供发布密钥。
+提交工具返回的 PR 链接会写入 Actions 摘要和 [GitHub Deployments](https://github.com/TarsCloud/protoc/deployments) 的 `winget-catalog` 环境。每个 PR 单独记录。默认分支的跟踪工作流计划在每小时第 25 分钟检查，实际启动时间取决于 GitHub 调度。查询使用仓库的 `GITHUB_TOKEN`，无需向定时任务提供发布密钥。
+
+可选仓库变量 `WINGET_WATCH` 指定需要额外提醒的一组 PR。JSON 字段包括提交账号 `owner`、带时区的开始时间 `start` 和列表 `targets`。每项提供微软 PR 编号 `pr`、无 v 前缀的版本 `version` 和作者留言编号 `comment`。脚本在本仓库的汇总 Issue 中 @ 提交账号，状态不变时不重复通知。从开始时间和对应留言时间中较晚的一刻起算，满 24 小时后对尚待人工答复的 PR 集中提醒一次。工作流不会向微软留言。所有 PR 结束后自动关闭汇总 Issue，手动关闭也会停止该组提醒。
 
 - 等待审核、自动检查通过和等待合并时只更新状态。出现阻塞、需要作者反馈、签署 CLA 或校验错误时，在本仓库按版本创建或更新一条 Issue，包含上游链接、失败标签和处理建议。需要作者回复时请及时在微软 PR 中处理。参见[微软的状态标签说明](https://learn.microsoft.com/en-us/windows/package-manager/package/repository)。
 - 跟踪器核对 PR 当前提交上微软的 `license/cla` 检查。只有明确未签署时才提醒签署。检查已通过但仍有 `Needs-CLA` 标签时，等待维护者移除标签。检查结果不明确时稍后重查。等待期间只更新已有的自动 Issue。验证通过后仍需等待人工批准。

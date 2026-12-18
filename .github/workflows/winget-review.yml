@@ -1,7 +1,7 @@
 name: Track WinGet reviews
 on:
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '25 * * * *'
   workflow_dispatch:
     inputs:
       pr:
@@ -38,6 +38,25 @@ jobs:
           args=()
           if [[ -n "$PR_NUMBER" ]]; then args+=(--pr "$PR_NUMBER"); fi
           python3 scripts/release/winget_review.py poll "${args[@]}"
+
+  watch:
+    if: github.repository == 'TarsCloud/protoc' && github.ref_name == github.event.repository.default_branch && vars.WINGET_WATCH != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test review and notification rules
+        run: python3 -m unittest discover -s test/compat -p 'test_winget*.py'
+      - name: Notify the owner in this repository only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINGET_WATCH: ${{ vars.WINGET_WATCH }}
+        run: python3 scripts/release/winget_watch.py
 
   catalog:
     needs: review

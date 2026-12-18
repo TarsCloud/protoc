@@ -33,6 +33,7 @@ LABELS = {
     "Validation-Submission-Failed": "请查看微软校验日志并在原 PR 上修复。",
     "Validation-Submission-Expired": "请先确认旧 PR 状态，再决定是否重新提交。",
     "Validation-Merge-Conflict": "请在原 PR 分支上解决与微软仓库的合并冲突。",
+    "Validation-Executable-Error": "请查看微软 PR 的可执行文件验证日志，核对对应架构的 ZIP、清单中的路径和 tarsc.exe。",
     "Validation-Error": "请查看校验日志并按失败项修复。",
     "Installation-Validation-Error": "请在干净的 Windows 环境测试 ZIP 内的 tarsc.exe 和命令别名。",
     "Installation-Verification-Error": "请核对安装路径及 tarsc --version 的实际输出。",
@@ -123,7 +124,7 @@ def register(number, expected=None):
     summary(f"WinGet v{version} · [PR #{number}]({url(number)}) · deployment {record}")
 
 
-def issue(version, message=None):
+def issue(version, message=None, *, waiting=False):
     marker = f"<!-- winget-review:tarsc:{version} -->"
     current = next((item for item in pages(f"{REPO}/issues", state="all", creator=BOT)
                     if "pull_request" not in item and item["user"]["login"] == BOT
@@ -135,26 +136,36 @@ def issue(version, message=None):
         return
     release = f"https://github.com/{PROJECT}/releases/tag/v{version}"
     body = f"{marker}\n[GitHub Release v{version}]({release})\n\n{message}"
+    if waiting and (not current or current["state"] != "open"):
+        return
+    phase = "等待审核" if waiting else "需要处理"
+    title = f"[WinGet] tarsc {version} {phase}"
     if not current:
-        current = api(f"{REPO}/issues", title=f"[WinGet] tarsc {version} 需要处理", body=body)
-    elif current["body"] != body:
-        api(f"{REPO}/issues/{current['number']}", _method="PATCH", body=body, state="open")
+        current = api(f"{REPO}/issues", title=title, body=body)
+    elif current["body"] != body or current.get("title") != title:
+        api(f"{REPO}/issues/{current['number']}", _method="PATCH", title=title, body=body, state="open")
     summary(f"[跟踪 Issue #{current['number']}]({current['html_url']})")
 
 
-def problems(pr):
-    reasons = []
-    labels = {x["name"] for x in pr["labels"]}
-    # The policy bot can remove Needs-CLA after a reply while the check still
-    # explicitly reports an unsigned agreement. A queued check alone is normal.
+def cla_status(pr):
+    # Labels and checks are updated independently. Only trust Microsoft's
+    # latest check on the current head, including when the label is absent.
     sha = pr.get("head", {}).get("sha", "")
-    if pr["state"] == "open" and "Needs-CLA" not in labels and re.fullmatch(r"[0-9a-f]{40}", sha):
-        runs = api(f"repos/{UPSTREAM}/commits/{sha}/check-runs?check_name=license%2Fcla")
-        for check_run in runs["check_runs"]:
-            if (check_run["app"]["slug"] == "microsoft-github-policy-service"
-                    and check_run["conclusion"] != "success"
-                    and check_run["output"]["title"] == "Contributor License Agreement is not agreed yet."):
-                labels.add("Needs-CLA")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return "unknown"
+    runs = api(f"repos/{UPSTREAM}/commits/{sha}/check-runs?check_name=license%2Fcla")
+    trusted = (run for run in runs["check_runs"]
+               if (run.get("app") or {}).get("slug") == "microsoft-github-policy-service")
+    run = max(trusted, key=lambda item: item.get("id", 0), default={})
+    if run.get("conclusion") == "success":
+        return "passed"
+    if (run.get("output") or {}).get("title") == "Contributor License Agreement is not agreed yet.":
+        return "unsigned"
+    return "unknown"
+
+
+def problems(labels):
+    reasons = []
     for label in sorted(labels):
         if label in LABELS:
             reasons.append(f"- `{label}` — {LABELS[label]}")
@@ -191,24 +202,46 @@ def check(record, version, number, catalog=False):
                       f"运行 `winget show --id TarsCloud.Tarsc -e --version {version} --source winget` 复核。")
             summary(heading + " · 尚未验证收录，下轮重试")
         return False
-    reasons = problems(pr)
+    labels = {label["name"] for label in pr["labels"]}
+    needs_cla = "Needs-CLA" in labels
+    labels.discard("Needs-CLA")
+    cla = cla_status(pr) if pr["state"] == "open" else "unknown"
+    note = ""
+    if cla == "unsigned":
+        labels.add("Needs-CLA")
+    elif cla == "passed":
+        note = "CLA 已通过"
+        if needs_cla:
+            note += "，等待微软维护者移除残留的 Needs-CLA 标签，无需重复签署"
+    elif needs_cla:
+        note = "存在 Needs-CLA 标签，等待确认微软 license/cla 检查结果"
+    reasons = problems(labels)
     if pr["state"] == "closed":
         issue(version, heading + "\n\nPR 已关闭但未合并。请查看关闭原因，修复后重新提交或重新打开并登记原 PR。\n\n" + reasons)
         status(record, number, previous, "inactive", "Closed without merge")
         summary(heading + " · 未合并关闭")
     elif reasons:
-        issue(version, heading + "\n\n" + reasons)
+        issue(version, heading + (" · " + note if note else "") + "\n\n" + reasons)
         status(record, number, previous, "error", "WinGet review needs attention")
-        summary(heading + " · 审核异常")
+        summary(heading + " · 审核异常" + (" · " + note if note else ""))
     else:
-        labels = {label["name"] for label in pr["labels"]}
         phase, title = "Awaiting WinGet review", "等待微软审核"
-        if labels & {"Validation-Completed", "Moderator-Approved", "Merge-Ready"}:
-            phase, title = "Validated, awaiting merge", "验证通过，等待合并"
-        elif labels & {"Needs-Attention", "Needs-Manual-Review", "Needs-Review"}:
-            phase, title = "Waiting for manual review", "等待微软人工审核"
-        elif "Azure-Pipeline-Passed" in labels:
-            phase, title = "Checks passed, awaiting approval", "自动检查通过，等待批准"
+        if needs_cla:
+            phase = "CLA passed, awaiting label removal" if cla == "passed" else "Awaiting CLA check"
+            title = note
+        else:
+            if labels & {"Moderator-Approved", "Merge-Ready"}:
+                phase, title = "Approved, awaiting merge", "已批准，等待合并"
+            elif "Validation-Completed" in labels:
+                phase, title = "Validated, awaiting moderator review", "验证通过，等待微软人工审核"
+            elif labels & {"Needs-Attention", "Needs-Manual-Review", "Needs-Review"}:
+                phase, title = "Waiting for manual review", "等待微软人工审核"
+            elif "Azure-Pipeline-Passed" in labels:
+                phase, title = "Checks passed, awaiting approval", "自动检查通过，等待批准"
+            if note:
+                phase, title = "CLA passed · " + phase, note + " · " + title
+        # Clear obsolete instructions in existing alerts without opening new ones.
+        issue(version, heading + " · " + title, waiting=True)
         status(record, number, previous, "pending", phase)
         summary(heading + " · " + title)
     return False

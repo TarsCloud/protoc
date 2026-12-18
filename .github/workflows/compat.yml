@@ -42,6 +42,7 @@ jobs:
       - run: go test ./...
       - run: bash test/compat/test_signed_release.sh
       - run: bash test/compat/test_publish.sh
+      - run: python3 -B test/compat/test_cnb.py
       - run: python3 test/compat/test_winget_review.py
       - name: Build one candidate for all tests
         env:
@@ -276,6 +277,22 @@ jobs:
         run: bash scripts/release/publish.sh release
 
   # Bind release secrets directly to each job, just as in the manual retry workflow.
+  cnb:
+    needs: release
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    environment: release
+    concurrency: tarsc-cnb-maven
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Mirror signed tarsc archives to CNB Maven
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARSC_PUBLIC_KEY: ${{ vars.TARSC_PUBLIC_KEY }}
+          CNB_MAVEN_TOKEN: ${{ secrets.CNB_MAVEN_TOKEN }}
+        run: python3 scripts/release/cnb.py
   brew:
     needs: release
     if: github.ref_type == 'tag' && github.event_name == 'push'

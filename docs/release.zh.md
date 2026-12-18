@@ -59,6 +59,19 @@ git push origin refs/tags/v2.0.0
 - 只重试一个渠道时使用已发布的标签运行 `gh workflow run channels.yml --ref v2.0.0 -f channel=brew` 或将 `brew` 改成 `winget`。先检查微软仓库是否已有同版 PR。Tap 仅接受当前 Latest。不要重新打标签。
 - 未公开的失败草稿需要核查后手动处理。已公开版本有误时发布更高的补丁版本。手动运行兼容工作流并指定已有标签和 `draft_release=true` 只会创建未发布草稿，不能覆盖已有发行版。普通 PR 不读取发布密钥。
 
+## CNB Maven 镜像
+
+推送正式标签并公开 GitHub Release 后，CI 验证锁文件签名和七个平台的 ZIP，再同步到 专用的 `tarsyun/tarsc` 仓库。普通构建和草稿不会上传。
+
+按 [CNB Maven 文档](https://docs.cnb.cool/zh/artifact/maven.html) 创建有目标制品库写权限的令牌，运行 `gh secret set CNB_MAVEN_TOKEN --env release -R TarsCloud/protoc` 交互录入。缺少令牌时自动发布会告警并跳过镜像。配置后可用 `gh workflow run channels.yml --ref v2.0.0 -f channel=cnb` 单独补发，替换为包含该工作流的已发布标签。
+
+Maven 坐标为 `tars:tarsc`，版本去掉前缀 `v`。ZIP 的 classifier 对应 `tarsc.lock` 的平台名。以 Linux x86-64 为例，下载后用锁文件中的 `platforms.linux-amd64.sha256` 核对 ZIP。镜像中的锁文件和签名分别为 `tarsc-2.0.0.lock` 和 `tarsc-2.0.0-signature.sig`。
+
+```sh
+version=2.0.0
+curl -fL "https://maven.cnb.cool/tarsyun/tarsc/-/packages/tars/tarsc/$version/tarsc-$version-linux-amd64.zip" -o "tarsc-v$version-linux-amd64.zip"
+```
+
 ## WinGet 审核跟踪
 
 提交工具返回的 PR 链接会写入 Actions 摘要和 [GitHub Deployments](https://github.com/TarsCloud/protoc/deployments) 的 `winget-catalog` 环境。每个 PR 单独记录。跟踪工作流合入默认分支后，计划在北京时间每天 02:17、08:17、14:17 和 20:17 检查，实际启动时间取决于 GitHub 调度。查询使用仓库的 `GITHUB_TOKEN`，无需向定时任务提供发布密钥。

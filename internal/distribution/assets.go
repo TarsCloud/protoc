@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -70,19 +71,53 @@ func unpack(data []byte, a Asset, host string) ([]byte, error) {
 	return body, nil
 }
 
-func download(version, name string) ([]byte, error) {
-	mirror := os.Getenv("TARSC_MIRROR")
-	if mirror == "" {
-		mirror = "https://github.com/TarsCloud/protoc/releases/download"
+const cnbRoot = "https://maven.cnb.cool/tarsyun/tarsc/-/packages/tars/tarsc/"
+
+func latestStable(data []byte) (string, error) {
+	var metadata struct {
+		Versions []string `xml:"versioning>versions>version"`
 	}
-	base := strings.TrimRight(mirror, "/") + "/v" + version
-	if version == "" {
-		base = strings.TrimRight(mirror, "/") + "/latest"
-		if os.Getenv("TARSC_MIRROR") == "" {
-			base = "https://github.com/TarsCloud/protoc/releases/latest/download"
+	if err := xml.Unmarshal(data, &metadata); err != nil {
+		return "", err
+	}
+	// Backfilling an older version can change Maven's release pointer.
+	var best string
+	for _, v := range metadata.Versions {
+		if versionPattern.MatchString(v) && !strings.Contains(v, "-") && newer(v, best) {
+			best = v
 		}
 	}
-	u, err := url.Parse(base + "/" + name)
+	if best == "" {
+		return "", errors.New("no stable tarsc version in CNB Maven metadata")
+	}
+	return best, nil
+}
+
+func assetURL(version, name string) string {
+	if mirror := os.Getenv("TARSC_MIRROR"); mirror != "" {
+		tag := "v" + version
+		if version == "" {
+			tag = "latest"
+		}
+		return strings.TrimRight(mirror, "/") + "/" + tag + "/" + name
+	}
+	prefix := cnbRoot + version + "/tarsc-" + version
+	switch name {
+	case "tarsc.lock":
+		return prefix + ".lock"
+	case "tarsc.lock.sig":
+		return prefix + "-signature.sig"
+	default:
+		return prefix + strings.TrimPrefix(name, "tarsc-v"+version)
+	}
+}
+
+func download(version, name string) ([]byte, error) {
+	return fetch(assetURL(version, name))
+}
+
+func fetch(address string) ([]byte, error) {
+	u, err := url.Parse(address)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +135,7 @@ func download(version, name string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download %s: %s", name, resp.Status)
+		return nil, fmt.Errorf("download %s: %s", u.Redacted(), resp.Status)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 128<<20))
 }

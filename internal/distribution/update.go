@@ -30,6 +30,16 @@ func signedLock(version string) (Lock, []byte, error) {
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		return l, nil, errors.New("configure a trusted Ed25519 TARSC_PUBLIC_KEY before updating")
 	}
+	if version == "" && os.Getenv("TARSC_MIRROR") == "" {
+		data, err := fetch(cnbRoot + "maven-metadata.xml")
+		if err != nil {
+			return l, nil, err
+		}
+		version, err = latestStable(data)
+		if err != nil {
+			return l, nil, err
+		}
+	}
 	raw, err := download(version, "tarsc.lock")
 	if err != nil {
 		return l, nil, err

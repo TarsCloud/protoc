@@ -40,7 +40,7 @@ Commit a verified tarsc.lock to each project. Obtain the lock from a trusted sou
 
 1. Explicit TARSC_EXECUTABLE and legacy TARSC_BIN must agree and match the lock. An invalid override fails immediately.
 2. Check PATH and then TARSC_CACHE_DIR (default ~/.tars/versions). Cache entries are isolated by version, host and binary hash.
-3. On a miss, prefer --assets. TARSC_OFFLINE=1 forbids downloads. Otherwise resolve vVERSION/FILENAME under TARSC_MIRROR, defaulting to the TarsCloud/protoc GitHub Releases download root. Check that the lock and archive came from the same build if verification fails. Invalid packages are never promoted into the cache.
+3. On a miss, prefer --assets. TARSC_OFFLINE=1 forbids downloads. Downloads default to CNB Maven. A custom TARSC_MIRROR serves vVERSION/FILENAME. Check that the lock and archive came from the same build if verification fails. Invalid packages are never promoted into the cache.
 
 ## CLI and migration limits
 
@@ -93,7 +93,7 @@ Use `tarsc check-update` and `tarsc upgrade` for stable releases, or `tarsc inst
 
 Set TARSC_PUBLIC_KEY at build time to embed a trusted hex-encoded 32-byte Ed25519 public key. The same variable at runtime overrides it for private mirrors. Updates fail closed without a trusted key. In a protected release environment, run `go run ./cmd/sign-lock dist/tarsc.lock < /secure/seed.hex` with a hex-encoded 32-byte private seed. Compare the printed public key with the pinned key. Never distribute the seed. Publish the original lock bytes and raw tarsc.lock.sig alongside the ZIPs.
 
-GitHub Releases uses latest/download for metadata and download/vVERSION for versioned assets. A TARSC_MIRROR root serves latest/{tarsc.lock,tarsc.lock.sig} and vVERSION/{tarsc.lock,tarsc.lock.sig,host ZIPs}. The signature protects the lock, which pins both archive and executable SHA256. Failed verification leaves the active version intact.
+The default client selects the highest stable version in CNB Maven metadata and downloads the versioned lock, signature and ZIP from [the same repository](release.md#cnb-maven-mirror). A TARSC_MIRROR root serves latest/{tarsc.lock,tarsc.lock.sig} and vVERSION/{tarsc.lock,tarsc.lock.sig,host ZIPs}. The signature protects the lock, which pins both archive and executable SHA256. Failed verification leaves the active version intact.
 
 ### Signed releases
 

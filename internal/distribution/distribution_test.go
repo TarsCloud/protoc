@@ -101,3 +101,23 @@ func TestRejectInvalidPaths(t *testing.T) {
 		t.Fatal("accepted archive traversal")
 	}
 }
+
+func TestCNBMaven(t *testing.T) {
+	t.Setenv("TARSC_MIRROR", "")
+	for name, want := range map[string]string{
+		"tarsc.lock":                   "tarsc-1.1.0.lock",
+		"tarsc.lock.sig":               "tarsc-1.1.0-signature.sig",
+		"tarsc-v1.1.0-linux-armv7.zip": "tarsc-1.1.0-linux-armv7.zip",
+	} {
+		if got := assetURL("1.1.0", name); got != cnbRoot+"1.1.0/"+want {
+			t.Fatal(got)
+		}
+	}
+	metadata := []byte("<metadata><versioning><versions><version>1.10.0</version><version>2.0.0-dev</version><version>1.9.0</version></versions></versioning></metadata>")
+	if v, err := latestStable(metadata); err != nil || v != "1.10.0" {
+		t.Fatal(v, err)
+	}
+	if _, err := latestStable([]byte("<metadata/>")); err == nil {
+		t.Fatal("accepted empty Maven metadata")
+	}
+}

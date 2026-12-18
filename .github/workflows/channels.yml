@@ -5,11 +5,26 @@ on:
       channel:
         description: Retry on the already published tag
         type: choice
-        options: [brew, winget]
+        options: [brew, winget, cnb]
         required: true
 permissions:
   contents: read
 jobs:
+  cnb:
+    if: github.ref_type == 'tag' && inputs.channel == 'cnb'
+    runs-on: ubuntu-24.04
+    environment: release
+    concurrency: tarsc-cnb-maven
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Mirror signed tarsc archives to CNB Maven
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARSC_PUBLIC_KEY: ${{ vars.TARSC_PUBLIC_KEY }}
+          CNB_MAVEN_TOKEN: ${{ secrets.CNB_MAVEN_TOKEN }}
+        run: python3 scripts/release/cnb.py
   brew:
     if: github.ref_type == 'tag' && inputs.channel == 'brew'
     runs-on: ubuntu-24.04

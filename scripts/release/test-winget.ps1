@@ -19,8 +19,16 @@ $asset = (Get-Content tarsc.lock -Raw | ConvertFrom-Json).platforms.$hostKey
 Expand-Archive winget.zip manifests
 Get-Content manifests/TarsCloud.Tarsc.installer.yaml
 if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
-    Install-Module Microsoft.WinGet.Client -Scope CurrentUser -Force -Repository PSGallery
-    Repair-WinGetPackageManager -AllUsers
+    $cli = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
+    Invoke-WebRequest "$cli/DesktopAppInstaller_Dependencies.zip" -OutFile deps.zip
+    Expand-Archive deps.zip deps
+    $deps = (Get-ChildItem "deps/$arch" -File -Recurse -Include *.appx,*.msix).FullName
+    Invoke-WebRequest "$cli/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle" -OutFile cli.msixbundle
+    Add-AppxPackage -Path ./cli.msixbundle -DependencyPath $deps
+    $env:Path += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
+    if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
+        $env:Path += ';' + (Get-AppxPackage Microsoft.DesktopAppInstaller).InstallLocation
+    }
 }
 function Invoke-WinGetChecked {
     winget @args
@@ -41,4 +49,5 @@ $output
 if ($LASTEXITCODE -ne 0 -or ($output -join ' ') -notmatch [regex]::Escape($version)) { throw 'Wrong version' }
 tarsc --help
 if ($LASTEXITCODE -ne 0) { throw 'Help failed' }
-Invoke-WinGetChecked uninstall --id TarsCloud.Tarsc --exact --disable-interactivity
+Invoke-WinGetChecked uninstall --manifest manifests --accept-source-agreements --disable-interactivity
+if (Test-Path $exe) { throw "WinGet left the command installed at $exe" }

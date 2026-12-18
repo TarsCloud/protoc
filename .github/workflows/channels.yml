@@ -39,7 +39,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: bash scripts/release/tap.sh
+  verify-winget:
+    if: github.ref_type == 'tag' && inputs.channel == 'winget'
+    uses: ./.github/workflows/verify-winget.yml
+    with:
+      tag: ${{ github.ref_name }}
   winget:
+    needs: verify-winget
     permissions:
       contents: read
       deployments: write
@@ -54,4 +60,5 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/submit-winget
         with:
+          manifest_sha256: ${{ needs.verify-winget.outputs.manifest_sha256 }}
           token: ${{ secrets.WINGET_TOKEN }}

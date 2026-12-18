@@ -4,7 +4,12 @@ on:
     branches: [codex/tarsc-v1]
     paths:
       - .github/workflows/winget-install.yml
+      - .github/workflows/verify-winget.yml
+      - .github/workflows/compat.yml
+      - .github/workflows/channels.yml
       - scripts/release/test-winget.ps1
+      - scripts/release/winget.ps1
+      - .github/actions/submit-winget/action.yml
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,15 +19,6 @@ jobs:
       fail-fast: false
       matrix:
         version: ['1.1.1', '1.1.2']
-        runner: [windows-2025, windows-11-arm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Validate, install and run the released command
-        shell: pwsh
-        env:
-          VERSION: ${{ matrix.version }}
-        run: ./scripts/release/test-winget.ps1
+    uses: ./.github/workflows/verify-winget.yml
+    with:
+      tag: v${{ matrix.version }}

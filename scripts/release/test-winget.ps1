@@ -1,11 +1,11 @@
 # Run only on a disposable Windows runner. Local manifests require elevation.
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires a GitHub-hosted runner' }
-$version = $env:VERSION
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid tag' }
+$version = $env:RELEASE_TAG.Substring(1)
 $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 $hostKey = @{x64='windows-amd64'; arm64='windows-arm64'}[$arch]
-if (!$hostKey) { throw "Unsupported architecture $arch" }
+if (!$hostKey -or $arch -ne $env:EXPECTED_ARCH) { throw "Unsupported architecture $arch" }
 Set-Location $env:RUNNER_TEMP
 $base = "https://github.com/TarsCloud/protoc/releases/download/v$version"
 Invoke-WebRequest "$base/winget.zip" -OutFile winget.zip
@@ -15,9 +15,14 @@ foreach ($file in 'winget.zip','tarsc.lock') {
     $hash = (Get-FileHash $file -Algorithm SHA256).Hash
     if ((Get-Content sums.txt) -notcontains "$hash  $file") { throw "Invalid $file" }
 }
-$asset = (Get-Content tarsc.lock -Raw | ConvertFrom-Json).platforms.$hostKey
+if ((Get-FileHash winget.zip).Hash -ne $env:MANIFEST_SHA256) { throw 'WinGet archive changed' }
+$lock = Get-Content tarsc.lock -Raw | ConvertFrom-Json
+if ($lock.version -ne $version) { throw 'Lock version mismatch' }
+$asset = $lock.platforms.$hostKey
 Expand-Archive winget.zip manifests
-Get-Content manifests/TarsCloud.Tarsc.installer.yaml
+$manifest = Get-Content manifests/TarsCloud.Tarsc.installer.yaml
+$manifest
+if ($manifest -notcontains "PackageVersion: $version") { throw 'Manifest version mismatch' }
 if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
     $cli = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
     Invoke-WebRequest "$cli/DesktopAppInstaller_Dependencies.zip" -OutFile deps.zip
@@ -46,7 +51,7 @@ Write-Host "Installed SHA256 $installed"
 if ($installed -ne $asset.binary_sha256) { throw 'Installed binary differs from the release' }
 $output = tarsc --version
 $output
-if ($LASTEXITCODE -ne 0 -or ($output -join ' ') -notmatch [regex]::Escape($version)) { throw 'Wrong version' }
+if ($LASTEXITCODE -ne 0 -or ($output -join ' ') -notmatch ('(?<![0-9.])' + [regex]::Escape($version) + '(?![0-9.])')) { throw 'Wrong version' }
 tarsc --help
 if ($LASTEXITCODE -ne 0) { throw 'Help failed' }
 Invoke-WinGetChecked uninstall --manifest manifests --accept-source-agreements --disable-interactivity

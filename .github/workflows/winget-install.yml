@@ -1,0 +1,28 @@
+name: Verify published WinGet installs
+on:
+  push:
+    branches: [codex/tarsc-v1]
+    paths:
+      - .github/workflows/winget-install.yml
+      - scripts/release/test-winget.ps1
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.1.1', '1.1.2']
+        runner: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate, install and run the released command
+        shell: pwsh
+        env:
+          VERSION: ${{ matrix.version }}
+        run: ./scripts/release/test-winget.ps1

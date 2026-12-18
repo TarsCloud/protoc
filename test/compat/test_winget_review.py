@@ -38,7 +38,7 @@ class ReviewTests(unittest.TestCase):
         base = path.split("?")[0]
         if base == f"repos/{tracker.UPSTREAM}/commits/{'a' * 40}/check-runs":
             self.assertTrue(path.endswith("?check_name=license%2Fcla"))
-            return {"check_runs": [self.cla]}
+            return {"check_runs": self.runs}
         if base == tracker.PULLS + "/123/files":
             return self.files
         if base == tracker.PULLS + "/123":
@@ -83,14 +83,68 @@ class ReviewTests(unittest.TestCase):
     def test_cla_check_without_label(self):
         self.start()
         self.pr["head"] = {"sha": "a" * 40}
-        self.cla = {"app": {"slug": "microsoft-github-policy-service"}, "conclusion": None,
-                    "output": {"title": "Contributor License Agreement is not agreed yet."}}
+        self.runs = [{"app": {"slug": "microsoft-github-policy-service"}, "conclusion": None,
+                    "output": {"title": "Contributor License Agreement is not agreed yet."}}]
         tracker.poll()
         self.assertEqual(self.states["state"], "error")
         self.assertIn("Needs-CLA", self.issues[0]["body"])
-        self.cla["conclusion"] = "success"
+        self.runs[0]["conclusion"] = "success"
         tracker.poll()
         self.assertEqual(self.states["state"], "pending")
+
+    def test_stale_label_and_review_transitions(self):
+        self.start()
+        self.pr["head"] = {"sha": "a" * 40}
+        self.labels("Needs-CLA")
+        self.runs = [{"app": {"slug": "microsoft-github-policy-service"}, "conclusion": "success"}]
+        tracker.poll()
+        self.assertFalse(self.issues)
+        self.assertEqual(self.states["state"], "pending")
+        self.assertIn("awaiting label removal", self.states["description"])
+        self.labels("Needs-CLA", "Azure-Pipeline-Passed", "Validation-Executable-Error")
+        tracker.poll()
+        self.assertEqual(self.states["state"], "error")
+        self.assertIn("tarsc.exe", self.issues[0]["body"])
+        self.assertIn("CLA 已通过", self.issues[0]["body"])
+        self.labels("Needs-CLA")
+        tracker.poll()
+        self.assertIn("等待审核", self.issues[0]["title"])
+        self.assertNotIn("tarsc.exe", self.issues[0]["body"])
+        self.assertIn("无需重复签署", self.issues[0]["body"])
+        self.calls.clear()
+        tracker.poll()
+        self.assertFalse(any(data for _, data in self.calls))
+        self.labels("Validation-Completed")
+        tracker.poll()
+        self.assertIn("等待微软人工审核", self.issues[0]["body"])
+        self.assertNotIn("Needs-CLA", self.issues[0]["body"])
+        self.labels("Validation-Completed", "Moderator-Approved")
+        tracker.poll()
+        self.assertIn("等待合并", self.issues[0]["body"])
+        self.labels("Needs-Author-Feedback")
+        tracker.poll()
+        self.assertIn("需要处理", self.issues[0]["title"])
+        self.assertEqual(len(self.issues), 1)
+
+    def test_unconfirmed_label_and_latest_trusted_check(self):
+        self.start()
+        self.pr["head"] = {"sha": "a" * 40}
+        self.labels("Needs-CLA")
+        self.runs = [{"app": {"slug": "other"}, "id": 10, "conclusion": "success"}]
+        tracker.poll()
+        self.assertEqual(self.states["description"], "Awaiting CLA check")
+        self.assertFalse(self.issues)
+        app = {"slug": "microsoft-github-policy-service"}
+        self.runs.extend([{"id": 2, "app": app, "conclusion": None,
+                           "output": {"title": "Contributor License Agreement is not agreed yet."}},
+                          {"id": 1, "app": app, "conclusion": "success"}])
+        tracker.poll()
+        self.assertEqual(self.states["state"], "error")
+        self.assertIn("完成贡献者协议", self.issues[0]["body"])
+        self.runs.append({"id": 3, "app": app, "conclusion": "success"})
+        tracker.poll()
+        self.assertEqual(self.states["state"], "pending")
+        self.assertNotIn("完成贡献者协议", self.issues[0]["body"])
 
     def test_idle(self):
         tracker.poll()

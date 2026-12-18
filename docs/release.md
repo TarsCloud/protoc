@@ -43,4 +43,6 @@ curl -fL "https://maven.cnb.cool/tarsyun/tarsc/-/packages/tars/tarsc/$version/ta
 
 After submission, the Actions summary and the `winget-catalog` deployment record contain the upstream PR link. The default branch checks active submissions every six hours. Author feedback, validation failures and unmerged closures create or update one Issue per version in this repository. Respond on the Microsoft PR. See [Microsoft's review labels](https://learn.microsoft.com/en-us/windows/package-manager/package/repository).
 
+The tracker checks Microsoft’s `license/cla` result on the current PR head. Only an explicit unsigned result prompts a signature. If the check passes but `Needs-CLA` remains, wait for a maintainer to remove the label. Inconclusive checks are retried. While waiting, the tracker updates existing bot Issues without opening new ones. Validation still requires moderator approval.
+
 After a merge, a Windows runner checks the exact version with `winget show`. A delay of 24 hours triggers an Issue. Verification closes the automated Issue and ends tracking. An unmerged closure stops polling until the PR is registered again. To register a missing or reopened PR, run `gh workflow run winget-review.yml --ref main -f pr=123456` with the Microsoft PR number. Omit the input to check all pending records immediately. The scheduled job needs no submission token.

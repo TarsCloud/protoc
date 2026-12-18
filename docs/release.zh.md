@@ -77,6 +77,7 @@ curl -fL "https://maven.cnb.cool/tarsyun/tarsc/-/packages/tars/tarsc/$version/ta
 提交工具返回的 PR 链接会写入 Actions 摘要和 [GitHub Deployments](https://github.com/TarsCloud/protoc/deployments) 的 `winget-catalog` 环境。每个 PR 单独记录。跟踪工作流合入默认分支后，计划在北京时间每天 02:17、08:17、14:17 和 20:17 检查，实际启动时间取决于 GitHub 调度。查询使用仓库的 `GITHUB_TOKEN`，无需向定时任务提供发布密钥。
 
 - 等待审核、自动检查通过和等待合并时只更新状态。出现阻塞、需要作者反馈、签署 CLA 或校验错误时，在本仓库按版本创建或更新一条 Issue，包含上游链接、失败标签和处理建议。需要作者回复时请及时在微软 PR 中处理。参见[微软的状态标签说明](https://learn.microsoft.com/en-us/windows/package-manager/package/repository)。
+- 跟踪器核对 PR 当前提交上微软的 `license/cla` 检查。只有明确未签署时才提醒签署。检查已通过但仍有 `Needs-CLA` 标签时，等待维护者移除标签。检查结果不明确时稍后重查。等待期间只更新已有的自动 Issue。验证通过后仍需等待人工批准。
 - PR 合并后，Windows 任务用 `winget show --id TarsCloud.Tarsc --exact --version <版本> --source winget` 检查指定版本。合并满 24 小时仍查询不到会提醒维护者，后续继续检查。查到后关闭相关自动 Issue，停止查询该 PR。PR 关闭但未合并时保留 Issue 并停止轮询该 PR。
 - 提交失败、没有捕获链接或登记失败时先查看 Issue 中的运行日志。若已有微软 PR，使用下列命令补登记或恢复跟踪，替换编号即可。工作流会核对改动是否仅涉及同一版本的 TarsCloud.Tarsc 清单，且对应发布标签必须存在。省略 `-f pr=...` 会立即检查所有待处理记录。
 

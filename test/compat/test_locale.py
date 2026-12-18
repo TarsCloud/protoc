@@ -50,6 +50,19 @@ with tempfile.TemporaryDirectory(prefix="locale test ") as tmp:
     exe.chmod(0o755)
     for alias in ALIASES:
         shutil.copyfile(exe, root / (alias + SUFFIX)).chmod(0o755)
+    # No locale variables: verify the actual native UI preference independently.
+    chinese = False
+    if sys.platform == "win32":
+        import ctypes
+        chinese = (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 4
+    elif sys.platform == "darwin":
+        import plistlib
+        prefs = subprocess.run(["/usr/bin/defaults", "export", "-g", "-"], capture_output=True)
+        if prefs.returncode == 0:
+            languages = plistlib.loads(prefs.stdout).get("AppleLanguages") or [""]
+            chinese = re.split("[-_]", languages[0].lower())[0] == "zh"
+    assert ("版本:" if chinese else "Version:") in run("--version")
+    assert "未知选项" in run("install", "--bad-option", TARSC_LANG="zh", status=1)
     assert "版本:" in run("--version", LANG="zh_TW.UTF-8")
     assert "Version:" in run("--version", LANG="zh_CN", LC_MESSAGES="en_US")
     assert "Version:" in run("--version", LANG="zh_CN", LC_ALL="C")
@@ -65,6 +78,9 @@ with tempfile.TemporaryDirectory(prefix="locale test ") as tmp:
             banner = run("--version", tool=name, TARSC_LANG=lang, LC_ALL=other)
             assert version + " " + SPEC["version"] in banner and "ruanshudong@qq.com" in banner, banner
             assert usage in run("--help", flag, tool=name, TARSC_LANG=other), name
+            if name not in ("tarsmerge", "tars2case"):
+                assert ("支持的语言列表" if lang == "zh" else "Supported languages") in run(
+                    "--list-langs", flag, tool=name)
             if name != "tarsc":
                 assert banner == run(flag, "--compat=" + name, "--version")
         for action in "case merge install uninstall resolve bundle share list use rollback upgrade check-update update-lock".split():

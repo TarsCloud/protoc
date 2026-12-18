@@ -74,7 +74,7 @@ def check(tmp):
     subprocess.run([exe, '--cpp_out='+str(out), ROOT/'hello.tars'], check=True)
     other = tmp/'hello.tars'
     shutil.copyfile(ROOT/'hello.tars', other)
-    conflict = subprocess.run([exe, '--cpp_out='+str(out), other], capture_output=True)
+    conflict = subprocess.run([exe, '--cpp_out='+str(out), other], capture_output=True, env=BASE)
     assert conflict.returncode and b'conflicting outputs' in conflict.stderr
     assert (out/'hello.h').read_bytes() == header
     run('uninstall', *opts)

@@ -27,6 +27,8 @@ def cancel(signum, frame):
 
 
 def main(tmp):
+    # Handbook probes match English warning, failure and version-manager messages.
+    os.environ["TARSC_LANG"] = "en"
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, cancel)
     checks = {"docs": documentation, "boundaries": boundaries, "orders": orders, "projects": projects, "snippets": snippets, "multi-file": multi_file,

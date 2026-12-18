@@ -94,6 +94,13 @@ def documentation(cwd):
         for line in lines:
             if line in ("tarsc --compat=旧命令名", "tarsc [选项] <文件.tars>..."):
                 continue
+            # The capability table lists the tool entry point without an input.
+            # Exercise that exact prefix with the model named above the table.
+            if page.name == "capabilities.md" and line == "tarsc --cpp_out=gen":
+                line += " Hello.tars"
+            if page.name == "migration.md" and line == "tarsc --cpp_out=gen $<":
+                # make_checks runs the actual recipe. Retain the legacy adapter probe too.
+                line = "tarsc --compat=tars2cpp --dir=legacy/cpp Hello.tars"
             commands.append((page.name, line.strip()))
     # An accidentally deleted or misspelled command must not silently reduce coverage.
     for name, minimum in REQUIRED_COMMANDS.items():
@@ -285,15 +292,24 @@ def make_checks(cwd, binary):
     if baseline() == "current":
         module_make(cwd, env)
     incremental(cwd, env)
-    (cwd / "Makefile").write_text(blocks("migration.md", "makefile")[0])
+    recipe, = blocks("migration.md", "makefile")
+    (cwd / "Makefile").write_text(recipe)
+    (cwd / "gen/Hello.h").unlink(missing_ok=True)
     execute(["make"], cwd, env)
     require((cwd / "gen/Hello.h").is_file(), "Missing migrated header")
     old = tools / "legacy"
     old.write_text('#!/bin/sh\nset -eu\necho invoked > rollback.marker\nexec tarsc --compat=tars2cpp "$@"\n')
     old.chmod(0o755)
     rollback = re.search(r"`(make [^`]*IDL_COMPILER=[^`]+)`", (GUIDE / "migration.md").read_text())
-    require(rollback, "Missing Make rollback command")
-    args = shlex.split(rollback.group(1))
+    if "tarsc --cpp_out=gen $<" in recipe:
+        # The current guide uses a direct invocation. Keep the former
+        # overridable Make rule as a backward-compatibility fixture.
+        (cwd / "Makefile").write_text("IDL_COMPILER ?= tarsc --compat=tars2cpp\n"
+                                     "gen/Hello.h: Hello.tars\n\t$(IDL_COMPILER) --dir=gen $<\n")
+        args = ["make", "-B", "IDL_COMPILER=legacy"]
+    else:
+        require(rollback, "Missing Make rollback command")
+        args = shlex.split(rollback.group(1))
     execute(["IDL_COMPILER=legacy" if a.startswith("IDL_COMPILER=") else a for a in args], cwd, env)
     require((cwd / "rollback.marker").exists(), "Rollback did not invoke the selected compiler")
 

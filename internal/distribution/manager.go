@@ -230,7 +230,7 @@ func manageIn(lang i18n.Language, action string, args []string, version string) 
 	case "install":
 		fs.StringVar(&requested, "version", "", lang.Text("signed release to install", "待安装的签名版本"))
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, lang); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}

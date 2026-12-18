@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -88,7 +89,7 @@ func CommandIn(lang i18n.Language, action string, args []string, version string)
 			return nil
 		})
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, lang); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -170,7 +171,15 @@ func CommandIn(lang i18n.Language, action string, args []string, version string)
 
 func commandFlags(action string, lang i18n.Language) *flag.FlagSet {
 	fs := flag.NewFlagSet("tarsc "+action, flag.ContinueOnError)
+	if lang == i18n.Chinese {
+		// Suppress flag's automatic English error before the localized usage.
+		fs.SetOutput(io.Discard)
+	}
 	fs.Usage = func() {
+		if lang == i18n.Chinese {
+			fs.SetOutput(os.Stderr)
+			defer fs.SetOutput(io.Discard)
+		}
 		suffix := ""
 		if action == "use" {
 			suffix = " VERSION[@SHA256]"
@@ -179,4 +188,25 @@ func commandFlags(action string, lang i18n.Language) *flag.FlagSet {
 		fs.PrintDefaults()
 	}
 	return fs
+}
+
+// FlagSet keeps the unconsumed arguments on failure. Use the original argument
+// for context without translating text produced by Go's flag package.
+func parseFlags(fs *flag.FlagSet, args []string, lang i18n.Language) error {
+	err := fs.Parse(args)
+	if err == nil || errors.Is(err, flag.ErrHelp) || lang != i18n.Chinese {
+		return err
+	}
+	if i := len(args) - fs.NArg() - 1; i >= 0 {
+		arg := args[i]
+		key, _, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if strings.HasPrefix(arg, "-") && fs.Lookup(key) == nil {
+			return fmt.Errorf("未知选项: %s", arg)
+		}
+		if !inline && fs.Lookup(key) != nil && i == len(args)-1 {
+			return fmt.Errorf("选项 %s 缺少参数值", arg)
+		}
+		return fmt.Errorf("无效的参数: %q", arg)
+	}
+	return errors.New("命令参数无效")
 }

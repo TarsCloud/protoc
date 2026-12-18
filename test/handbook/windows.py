@@ -25,16 +25,20 @@ def locked(work, commands):
     entry = {"file": "tarsc-v1.1.1-" + platform + ".zip", "sha256": "0" * 64, "binary_sha256": sha}
     lock = sdk / "tarsc.lock"
     lock.write_text(json.dumps({"version": "1.1.1", "platforms": {platform: entry}}))
+    # Exercise the compiler on PATH before populating the isolated fallback cache.
+    cmd = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'\n" + commands]
     cache = work / "compiler cache"
+    env = dict(os.environ, TARSCPP_DIR=str(sdk), TARSC_CACHE_DIR=str(cache),
+               TARSC_EXECUTABLE="", TARSC_BIN="", TARSC_LANG="en")
+    subprocess.run(cmd, cwd=work, env=env, check=True)
+    require((work / "probe.obj").is_file(), "Missing MSVC object")
     folder = cache / "1.1.1" / platform / sha
     folder.mkdir(parents=True)
     shutil.copy(tool, folder)
     wrong = work / "wrong"
     wrong.mkdir()
     (wrong / "tarsc.exe").write_bytes(b"incorrect tool on PATH")
-    env = dict(os.environ, TARSCPP_DIR=str(sdk), TARSC_CACHE_DIR=str(cache),
-               TARSC_EXECUTABLE="", TARSC_BIN="", PATH=str(wrong) + os.pathsep + os.environ["PATH"])
-    cmd = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", commands]
+    env.update(TARSC_LANG="zh", PATH=str(wrong) + os.pathsep + os.environ["PATH"])
     (work / "probe.obj").unlink()
     (work / "gen/App.h").unlink()
     subprocess.run(cmd, cwd=work, env=env, check=True)
@@ -50,9 +54,6 @@ def windows(work):
     commands, = blocks("../tarscpp/windows.md", "powershell")
     (work / "probe.cpp").write_text(source)
     shutil.copy(GUIDE / "idl/modules/App.tars", work)
-    subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
-                    "$ErrorActionPreference='Stop'\n" + commands], cwd=work, check=True)
-    require((work / "probe.obj").is_file(), "Missing MSVC object")
     locked(work, commands)
     drive = next(ch + ":" for ch in "ZYXWVUTSR" if not Path(ch + ":/").exists())
     dest = work / "other volume"

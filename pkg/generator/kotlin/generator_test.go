@@ -893,6 +893,27 @@ func TestGenerateKotlinKDocAndDeterministicOutput(t *testing.T) {
 		}
 	}
 
+	// Verify nested block-comment delimiters and boundary combinations (/*/, */*, /*/*)
+	// plus bare CR cannot produce raw /* or */ inside KDoc body lines.
+	var nestedSB strings.Builder
+	emitKDoc(&nestedSB, "", &annotatedNode{
+		LeadingComments:  "open /* close */ combo /*/ reverse */* double /*/*\rbare cr",
+		TrailingComments: "tail /* note",
+	}, "")
+	nested := nestedSB.String()
+	lines := strings.Split(strings.TrimSpace(nested), "\n")
+	if len(lines) < 4 || lines[0] != "/**" || lines[len(lines)-1] != " */" {
+		t.Fatalf("unexpected KDoc wrapper:\n%s", nested)
+	}
+	for _, bodyLine := range lines[1 : len(lines)-1] {
+		if strings.Contains(bodyLine, "/*") || strings.Contains(bodyLine, "*/") {
+			t.Errorf("KDoc body line still contains raw block-comment delimiter: %q", bodyLine)
+		}
+		if strings.Contains(bodyLine, "\r") {
+			t.Errorf("KDoc body line still contains bare CR: %q", bodyLine)
+		}
+	}
+
 	// Test deterministic output across repeated GenerateFiles invocations
 	idl := `
 module DetApp

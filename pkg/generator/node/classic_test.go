@@ -47,3 +47,77 @@ func TestScalarFieldModes(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeEscapesStringLiterals(t *testing.T) {
+	idl := "module Quotes {\n" +
+		"    const string TEXT = \"\\\"Tars\\\"\";\n" +
+		"    const string CTRL = \"\x00\x07\x0b\x1b\u2028\U000e0001\";\n" +
+		"    struct Message {\n" +
+		"        0 require string name = TEXT;\n" +
+		"        1 optional string breakout = \"\\\"; process.exit(1); //\";\n" +
+		"        2 optional string slash = \"\\\\\\\"\";\n" +
+		"        3 optional string ctrl = CTRL;\n" +
+		"    };\n" +
+		"};\n"
+
+	tree := parser.NewMemorySourceTree(map[string]string{"quotes.tars": idl})
+	pool, files, err := compiler.NewImporter(tree, nil).Import("quotes.tars")
+	if err != nil {
+		t.Fatalf("import failed: %v", err)
+	}
+
+	// Default Node.js generator
+	defaultCtx := compiler.NewGeneratorContext(false)
+	defaultReq := &compiler.GenerateRequest{
+		FileName: "quotes.tars",
+		BaseName: "quotes",
+		Document: files[0].Document,
+		File:     files[0],
+		Pool:     pool,
+		Options:  map[string]string{},
+	}
+	if err := NewCodeGenerator().Generate(defaultReq, defaultCtx); err != nil {
+		t.Fatalf("default node generate failed: %v", err)
+	}
+	defaultJS := string(defaultCtx.Files()["Quotes/quotes.js"])
+	for _, want := range []string{
+		`this.name = "\"Tars\"";`,
+		`this.breakout = "\"; process.exit(1); //";`,
+		`this.slash = "\\\"";`,
+		`this.ctrl = "\u0000\u0007\u000b\u001b\u2028\udb40\udc01";`,
+	} {
+		if !strings.Contains(defaultJS, want) {
+			t.Errorf("default quotes.js missing %q\n%s", want, defaultJS)
+		}
+	}
+
+	// Classic runtime=tars Node.js generator
+	classicCtx := compiler.NewGeneratorContext(false)
+	classicReq := &compiler.GenerateRequest{
+		FileName: "quotes.tars",
+		BaseName: "quotes",
+		Document: files[0].Document,
+		File:     files[0],
+		Pool:     pool,
+		Options:  map[string]string{"runtime": "tars"},
+	}
+	if err := NewCodeGenerator().Generate(classicReq, classicCtx); err != nil {
+		t.Fatalf("classic node generate failed: %v", err)
+	}
+	classicJS := string(classicCtx.Files()["quotesTars.js"])
+	for _, want := range []string{
+		`Quotes.TEXT = "\"Tars\"";`,
+		`Quotes.CTRL = "\u0000\u0007\u000b\u001b\u2028\udb40\udc01";`,
+		`type:()=>"\"; process.exit(1); //"`,
+		`type:()=>"\\\""`,
+	} {
+		if !strings.Contains(classicJS, want) {
+			t.Errorf("classic quotesTars.js missing %q\n%s", want, classicJS)
+		}
+	}
+	for _, bad := range []string{`\a`, `\v`, `\U000e0001`} {
+		if strings.Contains(defaultJS, bad) || strings.Contains(classicJS, bad) {
+			t.Errorf("generated JS contains Go-only escape %q", bad)
+		}
+	}
+}

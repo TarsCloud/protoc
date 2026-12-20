@@ -17,6 +17,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
@@ -44,7 +47,11 @@ func NewCodeGenerator() compiler.CodeGenerator {
 				return classic(req, ctx)
 			}
 			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+				doc, err := req.ResolvedDocument(false)
+				if err != nil {
+					return err
+				}
+				return NewGenerator(tmpDir).Generate(doc, req.BaseName)
 			})
 		},
 	}
@@ -374,6 +381,9 @@ func (g *Generator) toTSType(t ast.Type) string {
 
 func (g *Generator) getJSDefault(f *ast.Field) string {
 	if f.HasDefault && f.DefaultValue != "" {
+		if bt, ok := f.Type.(*ast.BuiltinType); ok && bt.Kind == ast.KindString {
+			return QuoteJSString(UnwrapQuotedString(f.DefaultValue))
+		}
 		return f.DefaultValue
 	}
 
@@ -435,4 +445,56 @@ func (g *Generator) getWriteMethod(t ast.Type) string {
 
 func (g *Generator) getReadMethod(t ast.Type) string {
 	return g.getWriteMethod(t)
+}
+
+// UnwrapQuotedString removes a single layer of enclosing double quotes from an
+// AST string literal representation.
+func UnwrapQuotedString(raw string) string {
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		return raw[1 : len(raw)-1]
+	}
+	return raw
+}
+
+// QuoteJSString encodes s as a double-quoted JavaScript/TypeScript string literal.
+func QuoteJSString(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s) + 2)
+	sb.WriteByte('"')
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			fmt.Fprintf(&sb, `\u%04x`, s[i])
+			i++
+			continue
+		}
+		i += size
+		switch r {
+		case '\\':
+			sb.WriteString(`\\`)
+		case '"':
+			sb.WriteString(`\"`)
+		case '\b':
+			sb.WriteString(`\b`)
+		case '\f':
+			sb.WriteString(`\f`)
+		case '\n':
+			sb.WriteString(`\n`)
+		case '\r':
+			sb.WriteString(`\r`)
+		case '\t':
+			sb.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f || r == 0x2028 || r == 0x2029 || (r <= 0xffff && !unicode.IsPrint(r)) {
+				fmt.Fprintf(&sb, `\u%04x`, r)
+			} else if r > 0xffff && !unicode.IsPrint(r) {
+				r1, r2 := utf16.EncodeRune(r)
+				fmt.Fprintf(&sb, `\u%04x\u%04x`, r1, r2)
+			} else {
+				sb.WriteRune(r)
+			}
+		}
+	}
+	sb.WriteByte('"')
+	return sb.String()
 }

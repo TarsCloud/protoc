@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TarsCloud/protoc/pkg/compiler"
 	"github.com/TarsCloud/protoc/pkg/parser"
 )
 
@@ -529,6 +530,88 @@ module tars
 		code := mustReadFile(t, filepath.Join(pkgDir, f))
 		if !strings.Contains(code, "package com.qq.tars.support.query.prx;") {
 			t.Errorf("%s missing exact package override:\n%s", f, code)
+		}
+	}
+}
+
+func TestGenerateJavaAndAndroidStringLiteralEscaping(t *testing.T) {
+	idl := "module EscApp {\n" +
+		"    const string QUOTED = \"\\\"Tars\\\"\";\n" +
+		"    const string UNICODE = \"\\\\u0022; static { } //\";\n" +
+		"    const string CTRL = \"\x00\x07\x08\x09\x0b\x0c\x1b\x7f\u2028\U000e0001\";\n" +
+		"    const string UTF8 = \"你好\\n\\\"Tars\\\"\\\\demo\\t!\";\n" +
+		"    struct Msg {\n" +
+		"        0 optional string a = QUOTED;\n" +
+		"        1 optional string b = UNICODE;\n" +
+		"        2 optional string c = CTRL;\n" +
+		"        3 optional string d = UTF8;\n" +
+		"    };\n" +
+		"};\n"
+
+	tree := parser.NewMemorySourceTree(map[string]string{"esc.tars": idl})
+	pool, files, err := compiler.NewImporter(tree, nil).Import("esc.tars")
+	if err != nil {
+		t.Fatalf("import failed: %v", err)
+	}
+
+	javaCtx := compiler.NewGeneratorContext(false)
+	javaReq := &compiler.GenerateRequest{
+		FileName: "esc.tars",
+		BaseName: "esc",
+		Document: files[0].Document,
+		File:     files[0],
+		Pool:     pool,
+		Options:  map[string]string{},
+	}
+	if err := NewCodeGenerator().Generate(javaReq, javaCtx); err != nil {
+		t.Fatalf("java generate failed: %v", err)
+	}
+	constCode := string(javaCtx.Files()["escapp/EscAppConst.java"])
+	msgCode := string(javaCtx.Files()["escapp/Msg.java"])
+
+	for _, want := range []string{
+		`public static final String QUOTED = "\"Tars\"";`,
+		`public static final String UNICODE = "\\u0022; static { } //";`,
+		`public static final String CTRL = "\u0000\u0007\b\t\u000b\f\u001b\u007f\u2028\udb40\udc01";`,
+		`public static final String UTF8 = "你好\n\"Tars\"\\demo\t!";`,
+	} {
+		if !strings.Contains(constCode, want) {
+			t.Errorf("EscAppConst.java missing %q\n%s", want, constCode)
+		}
+	}
+	for _, want := range []string{
+		`public String a = "\"Tars\"";`,
+		`public String b = "\\u0022; static { } //";`,
+		`public String c = "\u0000\u0007\b\t\u000b\f\u001b\u007f\u2028\udb40\udc01";`,
+		`public String d = "你好\n\"Tars\"\\demo\t!";`,
+	} {
+		if !strings.Contains(msgCode, want) {
+			t.Errorf("Msg.java missing %q\n%s", want, msgCode)
+		}
+	}
+
+	androidCtx := compiler.NewGeneratorContext(false)
+	androidReq := &compiler.GenerateRequest{
+		FileName: "esc.tars",
+		BaseName: "esc",
+		Document: files[0].Document,
+		File:     files[0],
+		Pool:     pool,
+		Options:  map[string]string{},
+	}
+	if err := NewAndroidCodeGenerator().Generate(androidReq, androidCtx); err != nil {
+		t.Fatalf("android generate failed: %v", err)
+	}
+	androidCtrl := string(androidCtx.Files()["prx/EscApp/cnst/CTRL.java"])
+	if !strings.Contains(androidCtrl, `String value = "\u0000\u0007\b\t\u000b\f\u001b\u007f\u2028\udb40\udc01";`) {
+		t.Errorf("Android CTRL.java unexpected output:\n%s", androidCtrl)
+	}
+
+	for _, code := range []string{constCode, msgCode, androidCtrl} {
+		for _, illegal := range []string{`\a`, `\v`, `\x`, `\U`} {
+			if strings.Contains(code, illegal) {
+				t.Errorf("generated Java contains illegal escape %q:\n%s", illegal, code)
+			}
 		}
 	}
 }

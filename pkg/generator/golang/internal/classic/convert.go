@@ -64,8 +64,15 @@ func Generate(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) (er
 		}
 	}
 	for _, f := range files {
+		linked := *req
+		linked.File = f
+		linked.Document = f.Document
+		doc, err := linked.ResolvedDocument(true)
+		if err != nil {
+			return err
+		}
 		modules := map[string]*Module{}
-		for _, n := range f.Document.Namespaces {
+		for _, n := range doc.Namespaces {
 			m := modules[n.Name]
 			if m == nil {
 				m = &Module{Name: n.Name}
@@ -80,7 +87,13 @@ func Generate(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) (er
 				m.Enum = append(m.Enum, en)
 			}
 			for _, x := range n.Consts {
-				m.Const = append(m.Const, Const{Name: x.Name, Type: c.typ(x.Type), Value: x.Value})
+				t := c.typ(x.Type)
+				val := x.Value
+				if t.CType == EnumType && val != "" && !strings.ContainsAny(val[:1], "-0123456789") {
+					parts := strings.Split(val, "::")
+					val = (&GenGo{opt: opt}).genType(t) + "_" + UpperFirstLetter(parts[len(parts)-1])
+				}
+				m.Const = append(m.Const, Const{Name: x.Name, Type: t, Value: val})
 			}
 			for _, s := range n.Structs {
 				c.reset()

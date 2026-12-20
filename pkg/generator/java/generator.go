@@ -18,6 +18,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/internal/jvm"
@@ -1564,12 +1567,54 @@ func (g *Generator) getBuiltinDefault(bt *ast.BuiltinType) string {
 	return "null"
 }
 
+func quoteJavaString(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s) + 2)
+	sb.WriteByte('"')
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			fmt.Fprintf(&sb, `\u%04x`, s[i])
+			i++
+			continue
+		}
+		i += size
+		switch r {
+		case '\\':
+			sb.WriteString(`\\`)
+		case '"':
+			sb.WriteString(`\"`)
+		case '\b':
+			sb.WriteString(`\b`)
+		case '\t':
+			sb.WriteString(`\t`)
+		case '\n':
+			sb.WriteString(`\n`)
+		case '\f':
+			sb.WriteString(`\f`)
+		case '\r':
+			sb.WriteString(`\r`)
+		default:
+			if r < 0x20 || r == 0x7f || (r <= 0xffff && !unicode.IsPrint(r)) {
+				fmt.Fprintf(&sb, `\u%04x`, r)
+			} else if r > 0xffff && !unicode.IsPrint(r) {
+				r1, r2 := utf16.EncodeRune(r)
+				fmt.Fprintf(&sb, `\u%04x\u%04x`, r1, r2)
+			} else {
+				sb.WriteRune(r)
+			}
+		}
+	}
+	sb.WriteByte('"')
+	return sb.String()
+}
+
 func (g *Generator) formatLiteralValue(ns *ast.Namespace, t ast.Type, value string) string {
 	if g.isStringType(t) {
 		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
-			return strconv.Quote(value[1 : len(value)-1])
+			return quoteJavaString(value[1 : len(value)-1])
 		}
-		return strconv.Quote(value)
+		return quoteJavaString(value)
 	}
 	if g.isEnum(t) {
 		// Numeric literal?

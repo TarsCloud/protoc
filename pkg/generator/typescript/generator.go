@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/TarsCloud/protoc/pkg/ast"
@@ -55,7 +56,11 @@ func NewCodeGenerator() compiler.CodeGenerator {
 				return node.NewCodeGenerator().Generate(&copyReq, ctx)
 			}
 			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
+				doc, err := req.ResolvedDocument(false)
+				if err != nil {
+					return err
+				}
+				return NewGenerator(tmpDir).Generate(doc, req.BaseName)
 			})
 		},
 	}
@@ -123,7 +128,7 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 		sb.WriteString("// ============ Constants ============\n\n")
 		for _, c := range ns.Consts {
 			tsType := g.toTSType(c.Type)
-			value := c.Value
+			value := g.formatValue(c.Type, c.Value)
 			sb.WriteString(fmt.Sprintf("export const %s: %s = %s;\n", c.Name, tsType, value))
 		}
 		sb.WriteString("\n")
@@ -661,9 +666,25 @@ func (g *Generator) toTSType(t ast.Type) string {
 	return "unknown"
 }
 
+func (g *Generator) formatValue(t ast.Type, raw string) string {
+	if bt, ok := t.(*ast.BuiltinType); ok && bt.Kind == ast.KindString {
+		return node.QuoteJSString(node.UnwrapQuotedString(raw))
+	}
+	if ct, ok := t.(*ast.CustomType); ok && (ct.ResolvedEnum != nil || g.enums[ct.Name] || g.enums[ct.TypeName_]) {
+		if _, err := strconv.ParseInt(raw, 0, 64); err != nil {
+			member := raw
+			if idx := strings.LastIndex(raw, "::"); idx >= 0 {
+				member = raw[idx+2:]
+			}
+			return ct.TypeName_ + "." + member
+		}
+	}
+	return raw
+}
+
 func (g *Generator) getDefaultValue(f *ast.Field) string {
 	if f.HasDefault && f.DefaultValue != "" {
-		return f.DefaultValue
+		return g.formatValue(f.Type, f.DefaultValue)
 	}
 
 	return g.getTypeDefault(f.Type)

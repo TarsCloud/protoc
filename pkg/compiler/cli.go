@@ -1075,6 +1075,11 @@ func makePath(name string) (string, error) {
 	if name == "" {
 		return "", i18n.Errorf("empty Make path", "Make 路径为空")
 	}
+	// Make expands a leading tilde. An embedded one is ordinary data,
+	// including Windows short directory names such as RUNNER~1.
+	if strings.HasPrefix(name, "~") {
+		return "", i18n.Errorf("cannot represent path %q in --dependency_out", "路径 %q 无法安全写入 --dependency_out", name)
+	}
 	path := filepath.ToSlash(name)
 	if volume := filepath.VolumeName(name); len(volume) == 2 && volume[1] == ':' && filepath.IsAbs(name) {
 		b.WriteByte(volume[0])
@@ -1088,7 +1093,7 @@ func makePath(name string) (string, error) {
 		case ' ', '#':
 			b.WriteByte('\\')
 			b.WriteRune(r)
-		case '/', '.', '-', '_', '+', '@', ',':
+		case '/', '.', '-', '_', '+', '@', ',', '~':
 			b.WriteRune(r)
 		default:
 			if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) {
@@ -1112,8 +1117,9 @@ func dependencyRule(outputs, deps []string) ([]byte, error) {
 		}
 		if i > 0 {
 			sb.WriteByte(' ')
-		} else if !strings.Contains(token, "/") {
-			// A bare first word can be interpreted as a Make directive.
+		} else if len(outputs) > 1 && !strings.ContainsAny(token, "./") {
+			// A bare first word followed by another target can be a Make
+			// directive. A single target is immediately followed by a colon.
 			sb.WriteString("./")
 		}
 		sb.WriteString(token)

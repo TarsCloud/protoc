@@ -79,6 +79,25 @@ func TestDescriptorIdentifiersBeforeConversion(t *testing.T) {
 	}
 }
 
+func TestMakeRuleKeepsDescriptorTarget(t *testing.T) {
+	data, err := dependencyRule([]string{"service.json"}, []string{"service.tars"})
+	if err != nil || !strings.HasPrefix(string(data), "service.json:") {
+		t.Fatalf("expected an unmodified descriptor target, got %q, %v", data, err)
+	}
+}
+
+func TestMakeRuleWindowsShortName(t *testing.T) {
+	name := filepath.FromSlash("Users/RUNNER~1/locale test/Example.tars")
+	want := "Users/RUNNER~1/locale\\ test/Example.tars"
+	if filepath.Separator == '\\' {
+		name = "C:\\" + name
+		want = "C\\:/" + want
+	}
+	if got, err := makePath(name); err != nil || got != want {
+		t.Fatalf("unexpected short path: %q, %v", got, err)
+	}
+}
+
 func TestMakeRulePaths(t *testing.T) {
 	for _, name := range []string{"", "a\nb", "a\rb", "a\tb", "a\x00b", "a\x1fb", "a\x7fb", "a;b", "a:b", "a=b", "a|b", "a%b", "a*b", "a?b", "a[b]", "a(b)", "a&b", "~home"} {
 		if _, err := dependencyRule([]string{name}, []string{"in.tars"}); err == nil {

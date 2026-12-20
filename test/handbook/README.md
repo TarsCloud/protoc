@@ -154,8 +154,8 @@ bash test/handbook/verify-jvm.sh
 [手册工作流](../../.github/workflows/handbook.yml) 在 Linux 和 macOS 上运行 docs、boundaries、go、compatibility、node、typescript、negative-core 和 BIN-04。先发布包含 dev/tarsc 和各平台指南的手册，再用其完整 SHA 设置 TARS_DOCS_REF 并验证编译器变更。旧手册重跑请配套使用当时的 protoc 工作流和标签映射。resolve 会提前检查平台页，缺页时报告实际手册提交和应调整的变量。日志记录三个仓库的实际提交。工作流在 protoc 中维护，按以下规则选择 TarsCloud/TarsDocs 的版本。
 
 - 相关 PR 使用仓库变量 `TARS_DOCS_REF`，未设置时使用 master。手动运行可用 `docs_ref` 覆盖。
-- 每天 UTC 04:37 检查 TARS_DOCS_REF，未配置时检查 master，覆盖只更新手册的情况。需要立即联动时，已授权的发布任务可向 protoc 发送 `repository_dispatch`，事件类型为 `tars-docs-handbook`，`client_payload.docs_sha` 填写可信的 40 位手册提交 SHA。该事件运行 protoc 默认分支的工作流。
-- 推送 v 开头的标签前，维护仓库变量 `TARS_DOCS_RELEASES`，值为 JSON 对象，键是完整标签名，值是对应的 40 位手册提交 SHA。保留旧标签映射以便重跑。缺少映射、事件 SHA 无效或检出缺少手册时直接失败。
+- 每天 UTC 04:37 使用 [docs_revision.py](docs_revision.py) 中 `SCHEDULED_RELEASE` 对应的固定提交。更新计划任务的版本需要在本仓库提交变更并审核。需要立即联动时，已授权的发布任务可向 protoc 发送 `repository_dispatch`，事件类型为 `tars-docs-handbook`，`client_payload.docs_sha` 填写可信的 40 位手册提交 SHA。该事件运行 protoc 默认分支的工作流。
+- 推送 v 开头的标签前，先在 `docs_revision.py` 的 `SDK_REVISIONS` 中加入经审核的标签和完整手册提交 SHA，再同步仓库变量 `TARS_DOCS_RELEASES`，值为 JSON 对象，键是完整标签名，值是对应的 40 位手册提交 SHA。保留旧标签映射以便重跑。两处映射不一致、缺少映射、事件 SHA 无效或检出缺少手册时直接失败。
 
 ### 每日与发布全量任务
 

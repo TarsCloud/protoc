@@ -14,7 +14,6 @@ package objc
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -24,6 +23,7 @@ import (
 
 // Generator generates Objective-C code
 type Generator struct {
+	ctx        *compiler.GeneratorContext
 	baseDir    string
 	request    *compiler.GenerateRequest
 	prefix     string
@@ -47,22 +47,20 @@ func NewCodeGenerator() compiler.CodeGenerator {
 			if req.Option("compat", "") == "tars2oc" {
 				return generateV2(req, ctx)
 			}
-			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				g := NewGenerator(tmpDir)
-				g.request = req
-				g.modelsOnly = req.BoolOption("models_only", false)
-				doc, err := req.ResolvedDocument(true)
-				if err != nil {
-					return err
+			g := NewGenerator("")
+			g.request = req
+			g.modelsOnly = req.BoolOption("models_only", false)
+			doc, err := req.ResolvedDocument(true)
+			if err != nil {
+				return err
+			}
+			g.headers = make(map[string]string)
+			if req.File != nil {
+				for _, dep := range req.File.TransitiveDeps {
+					g.indexHeaders(dep.Document, strings.TrimSuffix(filepath.Base(dep.Name), filepath.Ext(dep.Name)))
 				}
-				g.headers = make(map[string]string)
-				if req.File != nil {
-					for _, dep := range req.File.TransitiveDeps {
-						g.indexHeaders(dep.Document, strings.TrimSuffix(filepath.Base(dep.Name), filepath.Ext(dep.Name)))
-					}
-				}
-				return g.Generate(doc, req.BaseName)
-			})
+			}
+			return g.generate(ctx, doc, req.BaseName)
 		},
 	}
 }
@@ -84,6 +82,16 @@ func (g *Generator) indexHeaders(doc *ast.Document, base string) {
 
 // Generate generates Objective-C code for the document
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
+	ctx := compiler.NewGeneratorContext(false)
+	if err := g.generate(ctx, doc, baseName); err != nil {
+		return err
+	}
+	return ctx.FlushToDir(g.baseDir)
+}
+
+func (g Generator) generate(ctx *compiler.GeneratorContext, doc *ast.Document, baseName string) error {
+	g.ctx = ctx
+
 	g.indexHeaders(doc, baseName)
 	for _, ns := range doc.MergedNamespaces() {
 		g.prefix = ns.Name
@@ -175,16 +183,12 @@ func (g *Generator) generateHeader(doc *ast.Document, ns *ast.Namespace, baseNam
 	sb.WriteString("NS_ASSUME_NONNULL_END\n")
 
 	// Write file
-	if err := os.MkdirAll(g.baseDir, 0755); err != nil {
-		return err
-	}
-
-	filePath := filepath.Join(g.baseDir, prefix+baseName+".h")
+	filePath := prefix + baseName + ".h"
 	marker, err := g.request.SourceMarker(filepath.Base(filePath), "//")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filePath, []byte(marker+sb.String()), 0644)
+	return g.ctx.WriteFile(filePath, []byte(marker+sb.String()))
 }
 
 func (g *Generator) generateImplementation(doc *ast.Document, ns *ast.Namespace, baseName string) error {
@@ -212,12 +216,12 @@ func (g *Generator) generateImplementation(doc *ast.Document, ns *ast.Namespace,
 	}
 
 	// Write file
-	filePath := filepath.Join(g.baseDir, prefix+baseName+".m")
+	filePath := prefix + baseName + ".m"
 	marker, err := g.request.SourceMarker(filepath.Base(filePath), "//")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filePath, []byte(marker+sb.String()), 0644)
+	return g.ctx.WriteFile(filePath, []byte(marker+sb.String()))
 }
 
 func (g *Generator) generateEnumHeader(e *ast.Enum, prefix string) string {

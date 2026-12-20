@@ -14,7 +14,6 @@ package java
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,6 +38,7 @@ const (
 
 // Generator generates Java code compatible with TarsJava 2.0.0 (zero-reflection static RPC).
 type Generator struct {
+	ctx             *compiler.GeneratorContext
 	emitted         map[string]bool
 	constants       jvm.Constants
 	baseDir         string
@@ -110,36 +110,44 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangFileExt:     ".java",
 		Features:        compiler.FeatureDescriptorPool,
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
-			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				g := NewGenerator(tmpDir)
-				if prefix := req.Option("package_prefix", ""); prefix != "" {
-					g.SetPackagePrefix(prefix)
-				}
-				if pkg := req.Option("package", ""); pkg != "" {
-					g.SetPackageName(pkg)
-				}
-				mode := req.Option("mode", "")
-				if mode == "" && req.BoolOption("servant", false) {
-					mode = ModeServant
-				}
-				if mode != "" {
-					if err := g.SetMode(mode); err != nil {
-						return err
-					}
-				}
-				doc, constants, err := jvm.Prepare(req)
-				g.constants = constants
-				if err != nil {
+			g := NewGenerator("")
+			if prefix := req.Option("package_prefix", ""); prefix != "" {
+				g.SetPackagePrefix(prefix)
+			}
+			if pkg := req.Option("package", ""); pkg != "" {
+				g.SetPackageName(pkg)
+			}
+			mode := req.Option("mode", "")
+			if mode == "" && req.BoolOption("servant", false) {
+				mode = ModeServant
+			}
+			if mode != "" {
+				if err := g.SetMode(mode); err != nil {
 					return err
 				}
-				return g.Generate(doc, req.BaseName)
-			})
+			}
+			doc, constants, err := jvm.Prepare(req)
+			g.constants = constants
+			if err != nil {
+				return err
+			}
+			return g.generate(ctx, doc, req.BaseName)
 		},
 	}
 }
 
 // Generate generates Java code for the document.
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
+	ctx := compiler.NewGeneratorContext(false)
+	if err := g.generate(ctx, doc, baseName); err != nil {
+		return err
+	}
+	return ctx.FlushToDir(g.baseDir)
+}
+
+func (g Generator) generate(ctx *compiler.GeneratorContext, doc *ast.Document, baseName string) error {
+	g.ctx = ctx
+
 	if err := jvm.Validate(doc, "java", g.mode != ModeServant, false); err != nil {
 		return err
 	}
@@ -289,22 +297,14 @@ func (g *Generator) generateConstFile(ns *ast.Namespace) error {
 
 	sb.WriteString("}\n")
 
-	dir := filepath.Join(g.baseDir, strings.ReplaceAll(packageName, ".", "/"))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
+	dir := strings.ReplaceAll(packageName, ".", "/")
 	filePath := filepath.Join(dir, constClass+".java")
 	return g.writeJava(filePath, ns.Name, sb.String())
 }
 
-// Check the final relative path before writing into the staging directory:
+// Check the final relative path before buffering a class:
 // two distinct IDL symbols can map to the same Java helper class.
-func (g *Generator) writeJava(filePath, constantModule, body string) error {
-	rel, err := filepath.Rel(g.baseDir, filePath)
-	if err != nil {
-		return err
-	}
+func (g *Generator) writeJava(rel, constantModule, body string) error {
 	if g.emitted[rel] {
 		return i18n.Errorf("conflicting outputs for %q: duplicate Java class or generated helper", "输出文件 %q 冲突，Java 类或生成的辅助类重复", rel)
 	}
@@ -313,7 +313,7 @@ func (g *Generator) writeJava(filePath, constantModule, body string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filePath, []byte(marker+body), 0644)
+	return g.ctx.WriteFile(rel, []byte(marker+body))
 }
 
 func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
@@ -622,11 +622,7 @@ func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
 
 	sb.WriteString("}\n")
 
-	dir := filepath.Join(g.baseDir, strings.ReplaceAll(packageName, ".", "/"))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
+	dir := strings.ReplaceAll(packageName, ".", "/")
 	filePath := filepath.Join(dir, s.Name+".java")
 	return g.writeJava(filePath, "", sb.String())
 }
@@ -765,11 +761,7 @@ func (g *Generator) generateEnumFile(ns *ast.Namespace, e *ast.Enum) error {
 
 	sb.WriteString("}\n")
 
-	dir := filepath.Join(g.baseDir, strings.ReplaceAll(packageName, ".", "/"))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
+	dir := strings.ReplaceAll(packageName, ".", "/")
 	filePath := filepath.Join(dir, e.Name+".java")
 	return g.writeJava(filePath, "", sb.String())
 }
@@ -846,11 +838,7 @@ func (g *Generator) generatePrxFile(ns *ast.Namespace, iface *ast.Interface) err
 
 	sb.WriteString("}\n")
 
-	dir := filepath.Join(g.baseDir, strings.ReplaceAll(packageName, ".", "/"))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
+	dir := strings.ReplaceAll(packageName, ".", "/")
 	filePath := filepath.Join(dir, prxClass+".java")
 	return g.writeJava(filePath, "", sb.String())
 }
@@ -1025,11 +1013,7 @@ func (g *Generator) generatePrxProxyFile(ns *ast.Namespace, iface *ast.Interface
 
 	sb.WriteString("}\n")
 
-	dir := filepath.Join(g.baseDir, strings.ReplaceAll(packageName, ".", "/"))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
+	dir := strings.ReplaceAll(packageName, ".", "/")
 	filePath := filepath.Join(dir, proxyClass+".java")
 	return g.writeJava(filePath, "", sb.String())
 }
@@ -1179,11 +1163,7 @@ func (g *Generator) generatePrxCallbackFile(ns *ast.Namespace, iface *ast.Interf
 
 	sb.WriteString("}\n")
 
-	dir := filepath.Join(g.baseDir, strings.ReplaceAll(packageName, ".", "/"))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
+	dir := strings.ReplaceAll(packageName, ".", "/")
 	filePath := filepath.Join(dir, callbackClass+".java")
 	return g.writeJava(filePath, "", sb.String())
 }
@@ -1230,11 +1210,7 @@ func (g *Generator) generateServantFile(ns *ast.Namespace, iface *ast.Interface)
 
 	sb.WriteString("}\n")
 
-	dir := filepath.Join(g.baseDir, strings.ReplaceAll(packageName, ".", "/"))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
+	dir := strings.ReplaceAll(packageName, ".", "/")
 	filePath := filepath.Join(dir, servantClass+".java")
 	return g.writeJava(filePath, "", sb.String())
 }
@@ -1397,11 +1373,7 @@ func (g *Generator) generateServantDispatcherFile(ns *ast.Namespace, iface *ast.
 	sb.WriteString("    }\n")
 	sb.WriteString("}\n")
 
-	dir := filepath.Join(g.baseDir, strings.ReplaceAll(packageName, ".", "/"))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
+	dir := strings.ReplaceAll(packageName, ".", "/")
 	filePath := filepath.Join(dir, dispatcherClass+".java")
 	return g.writeJava(filePath, "", sb.String())
 }

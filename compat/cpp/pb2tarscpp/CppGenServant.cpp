@@ -16,13 +16,14 @@ static std::string GenMethods(const ::google::protobuf::MethodDescriptor* method
     std::string out;
     out.reserve(8 * 1024);
 
-    out += "virtual " + ToCppNamespace(method->output_type()->full_name()) + " " + method->name() +
-           "(const " + ToCppNamespace(method->input_type()->full_name()) + "& , tars::TarsCurrentPtr current) = 0;" + LineFeed(indent);
-    out += "static void async_response_" + method->name() + "(tars::TarsCurrentPtr current, const " + ToCppNamespace(method->output_type()->full_name()) + "&_ret)" + LineFeed(indent);
+    out += "virtual " + ToCppNamespace(std::string(method->output_type()->full_name())) + " " + std::string(method->name()) +
+           "(const " + ToCppNamespace(std::string(method->input_type()->full_name())) + "& , tars::TarsCurrentPtr current) = 0;" + LineFeed(indent);
+    out += "static void async_response_" + std::string(method->name()) + "(tars::TarsCurrentPtr current, const " + ToCppNamespace(std::string(method->output_type()->full_name())) + "&_ret)" + LineFeed(indent);
     out += "{" + LineFeed(++indent);
     out += "std::string _os;" + LineFeed(indent) +
-           " _ret.SerializeToString(&_os);" + LineFeed(indent) + 
-           "vector<char> _vc(_os.begin(), _os.end());" + LineFeed(indent) +
+           "if (!_ret.SerializeToString(&_os))" + LineFeed(indent + 1) +
+           "return current->sendResponse(tars::TARSSERVERENCODEERR);" + LineFeed(indent) +
+           "std::vector<char> _vc(_os.begin(), _os.end());" + LineFeed(indent) +
            "current->sendResponse(tars::TARSSERVERSUCCESS, _vc);";
     out += LineFeed(--indent) + "}";
     out += LineFeed(indent);
@@ -39,20 +40,16 @@ static std::string GenDispatchCase(const ::google::protobuf::MethodDescriptor* m
 
     out += "{";
     out += LineFeed(++indent);
-    out += "tars::TarsInputStream<tars::BufferReader> _is;" + LineFeed(indent) +
-           "_is.setBuffer(_current->getRequestBuffer());" + LineFeed(indent);
-    out += LineFeed(indent);
+    out += ToCppNamespace(std::string(method->input_type()->full_name())) + " req;" + LineFeed(indent);
+    out += GenParseFailure("req", "_current->getRequestBuffer()", indent);
+    out += "    return tars::TARSSERVERDECODEERR;" + LineFeed(indent);
 
-    out += ToCppNamespace(method->input_type()->full_name()) + " req;" + LineFeed(indent);
-    out += "req.ParseFromArray(&_current->getRequestBuffer()[0], _current->getRequestBuffer().size());" + LineFeed(indent);
-    out += LineFeed(indent);
-
-    out += ToCppNamespace(method->output_type()->full_name()) + " _ret = " + method->name() + "(req, _current);" +  LineFeed(indent);
+    out += ToCppNamespace(std::string(method->output_type()->full_name())) + " _ret = " + std::string(method->name()) + "(req, _current);" +  LineFeed(indent);
     out += "if (_current->isResponse())" + LineFeed(indent);
     out += "{" + LineFeed(++indent);
     out += "std::string _os;" + LineFeed(indent);
-    out += "_ret.SerializeToString(&_os);" + LineFeed(indent);
-    out += "std::vector<char> _vc(_os.begin(), _os.end());" + LineFeed(indent);
+    out += "if (!_ret.SerializeToString(&_os))" + LineFeed(indent + 1);
+    out += "return tars::TARSSERVERENCODEERR;" + LineFeed(indent);
     out += "_sResponseBuffer.assign(_os.begin(), _os.end());";
     out += LineFeed(--indent) + "}";
     out += LineFeed(indent);
@@ -68,8 +65,8 @@ std::string GenServant(const ::google::protobuf::ServiceDescriptor* desc, int in
     std::string out;
     out.reserve(8 * 1024);
 
-    const auto& name = desc->name();
-    const auto& pkg = desc->file()->package();
+    const std::string name(desc->name());
+    const std::string pkg(desc->file()->package());
     const auto& servant = name;
 
     out += LineFeed(indent);
@@ -88,7 +85,7 @@ std::string GenServant(const ::google::protobuf::ServiceDescriptor* desc, int in
     std::map<std::string, const ::google::protobuf::MethodDescriptor*> m_method;
     for (int i = 0; i < desc->method_count(); ++i)
     {
-    	m_method[desc->method(i)->name()] = desc->method(i);
+        m_method[std::string(desc->method(i)->name())] = desc->method(i);
     }
 
     for(auto it = m_method.begin(); it != m_method.end(); ++it)
@@ -108,7 +105,7 @@ std::string GenServant(const ::google::protobuf::ServiceDescriptor* desc, int in
     for(auto it = m_method.begin(); it != m_method.end(); ++it)
     {
     	auto method = it->second;
-    	out += "\"" + method->name() + "\",";
+        out += "\"" + std::string(method->name()) + "\",";
 		out += LineFeed(indent);
     }
     out += LineFeed(--indent);

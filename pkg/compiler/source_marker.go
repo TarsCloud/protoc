@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/protoc/internal/i18n"
+	"github.com/TarsCloud/protoc/internal/output"
 )
 
 // SourceMarker identifies the generator and contributing inputs across CLI
@@ -68,7 +69,7 @@ func (r *GenerateRequest) SourceMarker(rel, comment string, owners ...*FileDescr
 	if r.Language != "" {
 		marker += " " + r.Language
 	}
-	file, err := os.Open(filepath.Join(root, path))
+	file, err := output.OpenExisting(filepath.Join(root, path))
 	if err == nil {
 		defer file.Close()
 		header, err := io.ReadAll(io.LimitReader(file, 512))

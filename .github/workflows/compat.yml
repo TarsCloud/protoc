@@ -81,6 +81,7 @@ jobs:
           protoc --plugin=protoc-gen-tars="$PWD/build/bin/pb2tarscpp" --tars_out=. sample.proto test.proto
           grep -q EchoPrx sample.tars.h
           grep -q TestPrx test.tars.h
+          bash "$GITHUB_WORKSPACE/test/compat/test_pb2tarscpp.sh" cpp/pb2tarscpp build/bin/pb2tarscpp
       - uses: actions/upload-artifact@v4
         with:
           name: tarsc-candidate

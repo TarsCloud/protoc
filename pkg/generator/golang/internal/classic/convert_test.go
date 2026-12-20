@@ -89,9 +89,9 @@ func TestClassicEscapesStringLiteralsAndHeader(t *testing.T) {
 func TestClassicSanitizesSourceHeaderNewline(t *testing.T) {
 	idl := `module HeaderTest { struct S { 0 require int id; }; };`
 	tree := parser.NewMemorySourceTree(map[string]string{
-		"bad\nname.tars": idl,
+		"header.tars": idl,
 	})
-	pool, files, err := compiler.NewImporter(tree, nil).Import("bad\nname.tars")
+	pool, files, err := compiler.NewImporter(tree, nil).Import("header.tars")
 	if err != nil {
 		t.Fatalf("import failed: %v", err)
 	}

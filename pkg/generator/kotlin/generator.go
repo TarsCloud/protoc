@@ -14,8 +14,6 @@
 package kotlin
 
 import (
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +21,7 @@ import (
 	"github.com/TarsCloud/protoc/internal/i18n"
 	"github.com/TarsCloud/protoc/internal/jvm"
 	"github.com/TarsCloud/protoc/pkg/ast"
+	"github.com/TarsCloud/protoc/pkg/compiler"
 )
 
 const (
@@ -175,23 +174,11 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 	if err != nil {
 		return err
 	}
-
-	paths := make([]string, 0, len(files))
-	for relPath := range files {
-		paths = append(paths, relPath)
+	ctx := compiler.NewGeneratorContext(false)
+	if err := compiler.WriteFileMap(ctx, files); err != nil {
+		return err
 	}
-	sort.Strings(paths)
-
-	for _, relPath := range paths {
-		fullPath := filepath.Join(g.baseDir, filepath.FromSlash(relPath))
-		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
-			return i18n.Errorf("create output directory for %s: %w", "为 %s 创建输出目录失败: %w", relPath, err)
-		}
-		if err := os.WriteFile(fullPath, files[relPath], 0644); err != nil {
-			return i18n.Errorf("write generated file %s: %w", "写入生成文件 %s 失败: %w", relPath, err)
-		}
-	}
-	return nil
+	return ctx.FlushToDir(g.baseDir)
 }
 
 // GenerateFiles renders all Kotlin source files into an in-memory map of

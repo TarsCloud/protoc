@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/protoc/internal/i18n"
+	"github.com/TarsCloud/protoc/internal/output"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/parser"
 )
@@ -292,6 +293,11 @@ func UnmarshalDescriptorSetJSON(data []byte) (*FileDescriptorSet, error) {
 	if err := json.Unmarshal(data, &set); err != nil {
 		return nil, i18n.Errorf("decode FileDescriptorSet: %w", "解码 FileDescriptorSet 失败: %w", err)
 	}
+	for _, f := range set.Files {
+		if err := validateDescriptor(f); err != nil {
+			return nil, err
+		}
+	}
 	return &set, nil
 }
 
@@ -301,7 +307,7 @@ func WriteDescriptorSetFile(filePath string, set *FileDescriptorSet) error {
 	if err != nil {
 		return err
 	}
-	return atomicWriteFile(filePath, append(data, '\n'), 0644)
+	return output.WriteFile(filePath, append(data, '\n'))
 }
 
 // ReadDescriptorSetFile reads and parses a FileDescriptorSet JSON file from disk.
@@ -363,10 +369,16 @@ func (im *Importer) Import(fileNames ...string) (*DescriptorPool, []*FileDescrip
 
 	var loadFile func(requestedPath, parentDir, parentFile string, includeLine, includeCol int, isPrimary bool) (*FileDescriptor, error)
 	loadFile = func(requestedPath, parentDir, parentFile string, includeLine, includeCol int, isPrimary bool) (*FileDescriptor, error) {
+		if !parser.ValidSourcePath(requestedPath) {
+			err := i18n.Errorf("invalid source path %q", "无效的源文件路径 %q", requestedPath)
+			im.addError(parentFile, includeLine, includeCol, i18n.Of(im.collector).Error(err))
+			return nil, err
+		}
 		cleanReq := strings.Trim(strings.TrimSpace(requestedPath), "\"")
 		if cleanReq == "" {
-			im.addError(parentFile, includeLine, includeCol, i18n.Of(im.collector).Text("empty file path", "文件路径为空"))
-			return nil, fmt.Errorf(i18n.Of(im.collector).Text("empty file path", "文件路径为空"))
+			err := i18n.Errorf("empty file path", "文件路径为空")
+			im.addError(parentFile, includeLine, includeCol, i18n.Of(im.collector).Error(err))
+			return nil, err
 		}
 
 		content, resolvedPath, virtualName, err := im.OpenSource(cleanReq, parentDir)
@@ -533,13 +545,13 @@ func LoadFromDescriptorSet(set *FileDescriptorSet, collector parser.ErrorCollect
 	byName := make(map[string]*FileDescriptor, len(set.Files))
 	var fds []*FileDescriptor
 	for _, fdata := range set.Files {
-		if fdata == nil || fdata.Name == "" {
-			return pool, nil, i18n.Errorf("invalid descriptor name", "无效的描述符名称")
+		if err := validateDescriptor(fdata); err != nil {
+			return pool, nil, err
 		}
 		if byName[fdata.Name] != nil {
 			return pool, nil, i18n.Errorf("duplicate descriptor name %q", "重复的描述符名称 %q", fdata.Name)
 		}
-		doc := DescriptorDataToDocument(fdata)
+		doc := descriptorDocument(fdata)
 		fd := &FileDescriptor{
 			Name:      fdata.Name,
 			DiskPath:  fdata.Name,
@@ -670,6 +682,9 @@ func (p *DescriptorPool) registerFile(fd *FileDescriptor, key string) {
 // OpenSource resolves a file using the same search rules for IDL compilation
 // and text-preserving tools such as merge. Pass an empty parentDir for roots.
 func (im *Importer) OpenSource(reqPath, parentDir string) (content []byte, resolvedPath, virtualName string, err error) {
+	if !parser.ValidSourcePath(reqPath) || !parser.ValidSourcePath(parentDir) {
+		return nil, "", "", i18n.Errorf("invalid source path %q", "无效的源文件路径 %q", reqPath)
+	}
 	// An explicit disk input must not be shadowed by an include mapping.
 	if _, disk := im.tree.(*parser.DiskSourceTree); disk && parentDir == "" {
 		if _, statErr := os.Stat(reqPath); statErr == nil || !os.IsNotExist(statErr) {
@@ -912,7 +927,15 @@ func DocumentToDescriptorData(doc *ast.Document, name string, deps []string, inc
 }
 
 // DescriptorDataToDocument reconstructs an *ast.Document from a FileDescriptorData.
+// It returns nil for descriptors that cannot be safely converted.
 func DescriptorDataToDocument(fd *FileDescriptorData) *ast.Document {
+	if validateDescriptor(fd) != nil {
+		return nil
+	}
+	return descriptorDocument(fd)
+}
+
+func descriptorDocument(fd *FileDescriptorData) *ast.Document {
 	doc := &ast.Document{
 		FileName: fd.Name,
 		Includes: append([]string(nil), fd.Dependencies...),
@@ -1237,5 +1260,5 @@ func descriptorByName(files map[string]*FileDescriptor, name string) (*FileDescr
 
 // Compare the wire definitions without mutating the first publisher's source info.
 func protocolDefinition(f *FileDescriptorData) *FileDescriptorData {
-	return DocumentToDescriptorData(DescriptorDataToDocument(f), f.Name, f.Dependencies, false)
+	return DocumentToDescriptorData(descriptorDocument(f), f.Name, f.Dependencies, false)
 }

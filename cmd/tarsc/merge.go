@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/TarsCloud/protoc/internal/i18n"
+	artifact "github.com/TarsCloud/protoc/internal/output"
 	"github.com/TarsCloud/protoc/pkg/compiler"
 	"github.com/TarsCloud/protoc/pkg/parser"
 )
@@ -142,5 +143,5 @@ func merge(args []string, stdout io.Writer, lang i18n.Language) error {
 	if seen[path] {
 		return i18n.Errorf("merge output would overwrite an input", "合并结果会覆盖输入文件")
 	}
-	return os.WriteFile(path, buf.Bytes(), 0644)
+	return artifact.WriteFile(path, buf.Bytes())
 }

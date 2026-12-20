@@ -25,10 +25,20 @@ bool CppTarsGenerator::Generate(const google::protobuf::FileDescriptor *file,
         return false;
     }
 
-    std::string content = _GenHeader(ProtoFileBaseName(file->name()));
+    const auto base = ProtoFileBaseName(std::string(file->name()));
+    if (base.empty()) {
+        *error = "Expected a safe relative .proto or .protodevel filename";
+        return false;
+    }
+    const std::string package(file->package());
+    std::string content = _GenHeader(base);
+    if (content.empty()) {
+        *error = "Invalid protobuf header name";
+        return false;
+    }
 
     // namespace
-    content += _GenNamespaceBegin(file->package());
+    content += _GenNamespaceBegin(package);
 
     const int indent = 1;
     content += LineFeed(indent);
@@ -38,10 +48,10 @@ bool CppTarsGenerator::Generate(const google::protobuf::FileDescriptor *file,
         content += GenServant(file->service(i), indent);
     }
 
-    content += _GenNamespaceEnd(file->package());
+    content += _GenNamespaceEnd(package);
 
     // PluginMain owns stdout and serializes a single response for all files.
-    const std::string outputFile = ProtoFileBaseName(file->name()) + ".tars.h";
+    const std::string outputFile = base + ".tars.h";
     std::unique_ptr<google::protobuf::io::ZeroCopyOutputStream> stream(context->Open(outputFile));
     google::protobuf::io::CodedOutputStream output(stream.get());
     output.WriteString(content);
@@ -68,13 +78,20 @@ std::string CppTarsGenerator::_GenHeader(const std::string& name) {
 
     content += kDeclaration;
     content += "#pragma once\n\n";
+    content += "#include <limits>\n";
     content += "#include <map>\n";
     content += "#include <string>\n";
     content += "#include <vector>\n";
     content += "#include \"servant/ServantProxy.h\"\n";
     content += "#include \"servant/Servant.h\"\n";
 
-    // include pb file
+    // A header-name cannot be escaped like a C++ string. Guard the token
+    // boundary here as well, even if the virtual path policy changes later.
+    for (unsigned char c : name) {
+        if (c < 0x20 || c == 0x7f || c == '"' || c == '\\' || c == '?') {
+            return {};
+        }
+    }
     content += "#include \"" + name + ".pb.h\"\n";
 
     return content;

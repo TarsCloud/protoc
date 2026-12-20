@@ -22,7 +22,7 @@ Windows 使用 `.\tarsc.exe install --prefix C:\Tars`。卸载时从解压目录
 
 ## 构建和安装
 
-从编译器仓库根目录运行。只构建本机程序可用 `go build -o tarsc ./cmd/tarsc`。制作完整候选包需要 Go 1.21+ 和 Bash。有 Git 元数据时构建脚本记录源码提交，未提交的源码会带 dirty 标记。
+从编译器仓库根目录运行。只构建本机程序可用 `go build -o tarsc ./cmd/tarsc`。制作完整候选包需要 Go 1.25+ 和 Bash。有 Git 元数据时构建脚本记录源码提交，未提交的源码会带 dirty 标记。
 
 ```bash
 bash build.sh dist

@@ -81,6 +81,8 @@ module DemoApp
 		`tars::Future<DemoServicePrxCallbackPromise::PromiseechoPtr> promise_async_echo(`,
 		`class DemoServiceProxy : public tars::ServantProxy`,
 		`typedef tars::TC_AutoPtr<DemoServiceProxy> DemoServicePrx;`,
+		`DemoServiceProxy* tars_open_trace(bool traceParams = false)`,
+		`return (DemoServiceProxy*)ServantProxy::tars_open_trace(traceParams);`,
 		`tars_invoke(tars::TARSNORMAL, "echo"`,
 		`tars_invoke_async(callback ? tars::TARSNORMAL : tars::TARSONEWAY, "notify"`,
 		`class DemoService : public tars::Servant`,

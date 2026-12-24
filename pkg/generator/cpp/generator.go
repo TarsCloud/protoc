@@ -653,6 +653,11 @@ func (g *Generator) generateInterface(iface *ast.Interface, nsName string) strin
 	sb.WriteString(fmt.Sprintf("            return (%sProxy*)ServantProxy::tars_set_timeout(msecond);\n", iface.Name))
 	sb.WriteString("        }\n\n")
 
+	sb.WriteString(fmt.Sprintf("        %sProxy* tars_open_trace(bool traceParams = false)\n", iface.Name))
+	sb.WriteString("        {\n")
+	sb.WriteString(fmt.Sprintf("            return (%sProxy*)ServantProxy::tars_open_trace(traceParams);\n", iface.Name))
+	sb.WriteString("        }\n\n")
+
 	sb.WriteString(fmt.Sprintf("        static const char* tars_prxname() { return \"%sProxy\"; }\n", iface.Name))
 	sb.WriteString("    };\n")
 	sb.WriteString(fmt.Sprintf("    typedef tars::TC_AutoPtr<%sProxy> %sPrx;\n\n", iface.Name, iface.Name))

@@ -126,6 +126,13 @@ std::string GenPrx(const ::google::protobuf::ServiceDescriptor* desc, int indent
     out += "return (" + proxy + "*)ServantProxy::tars_set_timeout(msecond);";
     out += LineFeed(--indent) + "}";
 
+    // open trace
+    out += LineFeed(indent);
+    out += proxy + "* tars_open_trace(bool traceParams = false)";
+    out += "{" + LineFeed(++indent);
+    out += "return (" + proxy + "*)ServantProxy::tars_open_trace(traceParams);";
+    out += LineFeed(--indent) + "}";
+
     out += LineFeed(--indent) + "}; // end class " + proxy;
     out += LineFeed(indent); // end class
 

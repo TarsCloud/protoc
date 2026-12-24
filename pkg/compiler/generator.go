@@ -243,6 +243,13 @@ func (r *GenerateRequest) ResolveDefault(ns string, t ast.Type, raw string) (str
 	if err != nil {
 		return "", err
 	}
+	if r.Pool != nil {
+		if b, ok := t.(*ast.BuiltinType); ok && isIntegerKind(b.Kind) {
+			if enumValue, found := r.Pool.lookupEnumMember(r.File, ns, value); found {
+				value = enumValue
+			}
+		}
+	}
 	if b, ok := t.(*ast.BuiltinType); ok && (b.Kind == ast.KindFloat || b.Kind == ast.KindDouble) {
 		return decimalFloatInput(value), nil
 	}

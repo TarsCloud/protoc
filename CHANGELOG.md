@@ -2,6 +2,10 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
+## 1.1.3 (2026-12-24)
+
+- Fixed semantic validation and code generation for enum members used as defaults on integer fields.
+
 ## 1.1.2 (2026-12-18)
 
 - Compiler, legacy and installation commands select Chinese or English from the locale. Override with `--lang=en|zh` or `TARSC_LANG`. Generated files and machine-readable output stay unchanged.

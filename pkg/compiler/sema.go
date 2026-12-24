@@ -421,6 +421,13 @@ func (p *DescriptorPool) validateDefaultValue(
 		}
 		raw = resolved
 	}
+	// Enum members are integer constants in Tars and may be used as defaults
+	// for integer fields (for example: optional int code = OK;).
+	if b, ok := t.(*ast.BuiltinType); ok && isIntegerKind(b.Kind) {
+		if value, found := p.lookupEnumMember(fd, currentNs, raw); found {
+			raw = value
+		}
+	}
 
 	switch v := t.(type) {
 	case *ast.BuiltinType:
@@ -541,6 +548,43 @@ func (p *DescriptorPool) lookupConst(fd *FileDescriptor, currentNs, raw string) 
 		}
 	}
 	return nil
+}
+
+// lookupEnumMember resolves an enum member used as an integer expression. The
+// accepted forms mirror enum defaults: MEMBER, Enum::MEMBER, and
+// Namespace::Enum::MEMBER. Bare members are limited to the current namespace.
+func (p *DescriptorPool) lookupEnumMember(fd *FileDescriptor, currentNs, raw string) (string, bool) {
+	parts := strings.Split(raw, "::")
+	if len(parts) == 0 || parts[len(parts)-1] == "" {
+		return "", false
+	}
+	memberName := parts[len(parts)-1]
+	var enumSIDs []string
+	switch len(parts) {
+	case 1:
+		for sid := range p.Enums {
+			if strings.HasPrefix(sid, currentNs+"::") {
+				enumSIDs = append(enumSIDs, sid)
+			}
+		}
+	case 2:
+		enumSIDs = append(enumSIDs, currentNs+"::"+parts[0])
+	default:
+		enumSIDs = append(enumSIDs, strings.Join(parts[:len(parts)-1], "::"))
+	}
+	sort.Strings(enumSIDs)
+	for _, sid := range enumSIDs {
+		e, ok := p.Enums[sid]
+		if !ok || !p.isVisibleTo(fd, p.enumOwner[sid]) {
+			continue
+		}
+		for _, m := range e.Members {
+			if m.Name == memberName {
+				return strconv.FormatInt(m.Value, 10), true
+			}
+		}
+	}
+	return "", false
 }
 
 func typesCompatibleForDefault(target, source ast.Type) bool {

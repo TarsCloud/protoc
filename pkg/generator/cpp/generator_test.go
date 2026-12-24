@@ -20,12 +20,19 @@ module DemoApp
 		STATUS_ERR = 2
 	};
 
+	enum Offset
+	{
+		OFFSET_FIRST = 10,
+		OFFSET_SECOND = 20
+	};
+
 	struct Item
 	{
 		0 require int id;
 		1 optional string label = "def";
 		2 optional vector<byte> raw;
 		3 optional Status status = STATUS_OK;
+		4 optional Offset offset;
 	};
 
 	key[Item, id];
@@ -71,6 +78,7 @@ module DemoApp
 		`if (count != 42)`,
 		`_os.write((tars::Int32)status, 3);`,
 		`tars::Int32 eTemp3 = (tars::Int32)status;`,
+		`offset = OFFSET_FIRST;`,
 		`if (l.id != r.id) return l.id < r.id;`,
 		`class DemoServicePrxCallback : public tars::ServantProxyCallback`,
 		`class DemoServiceCoroPrxCallback : public DemoServicePrxCallback`,

@@ -233,26 +233,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check SDK runner configuration
-        env:
-          LABEL: ${{ vars.TARS_HANDBOOK_RUNNER }}
         run: |
-          if [ -z "$LABEL" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            echo "Full SDK tests skipped. TARS_HANDBOOK_RUNNER is unset." >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning::TARS_HANDBOOK_RUNNER unset. Only portable tests ran."
-          elif [ -z "$LABEL" ]; then
-            echo "Release blocked. Full SDK tests require TARS_HANDBOOK_RUNNER." >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::Configure TARS_HANDBOOK_RUNNER for the complete macOS SDK suite"
-            exit 1
-          fi
+          echo "Full SDK tests use the GitHub-hosted macOS runner macos-15-intel." >> "$GITHUB_STEP_SUMMARY"
 
   sdk:
-    # Only trusted release tags and scheduled default-branch runs use the SDK runner.
+    # Only trusted release tags and scheduled default-branch runs use the SDK suite.
     needs: [resolve, examples, sdk-configuration, windows, clean-checkout]
-    if: >-
-      vars.TARS_HANDBOOK_RUNNER != '' &&
-      (github.event_name == 'schedule' ||
-       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
-    runs-on: [self-hosted, macOS, "${{ vars.TARS_HANDBOOK_RUNNER }}"]
+    if: github.event_name == 'schedule' ||
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: macos-15-intel
     timeout-minutes: 60
     concurrency: handbook-sdk
     steps:

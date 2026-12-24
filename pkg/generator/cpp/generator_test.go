@@ -110,6 +110,52 @@ module DemoApp
 	}
 }
 
+func TestGenerateCppEnumFieldDefaults(t *testing.T) {
+	idl := `
+module EnumDefaults
+{
+	enum ImplicitZero
+	{
+		IMPLICIT_ZERO,
+		IMPLICIT_ONE
+	};
+
+	enum ExplicitNonZero
+	{
+		EXPLICIT_FIRST = 10,
+		EXPLICIT_SECOND = 20
+	};
+
+	struct Values
+	{
+		0 optional ImplicitZero implicitZero;
+		1 optional ExplicitNonZero explicitNonZero;
+		2 optional ExplicitNonZero explicitDefault = EXPLICIT_SECOND;
+	};
+};
+`
+
+	p := parser.NewParser(idl, "enum_defaults.tars", nil)
+	doc, err := p.ParseString(idl)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+
+	code := NewGenerator("").GenerateCode(doc, "enum_defaults")
+	for _, want := range []string{
+		"implicitZero = IMPLICIT_ZERO;",
+		"explicitNonZero = EXPLICIT_FIRST;",
+		"explicitDefault = EXPLICIT_SECOND;",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated C++ missing enum default %q", want)
+		}
+	}
+	if strings.Contains(code, "explicitNonZero = (EnumDefaults::ExplicitNonZero)0;") {
+		t.Error("non-zero enum field must not be initialized with numeric zero")
+	}
+}
+
 func TestGenerateCppMultiNamespaceAndIncludedEnums(t *testing.T) {
 	tmpDir := t.TempDir()
 	commonTars := `module InteropCommon {

@@ -20,12 +20,19 @@ module DemoApp
 		STATUS_ERR = 2
 	};
 
+	enum Offset
+	{
+		OFFSET_FIRST = 10,
+		OFFSET_SECOND = 20
+	};
+
 	struct Item
 	{
 		0 require int id;
 		1 optional string label = "def";
 		2 optional vector<byte> raw;
 		3 optional Status status = STATUS_OK;
+		4 optional Offset offset;
 	};
 
 	key[Item, id];
@@ -71,6 +78,7 @@ module DemoApp
 		`if (count != 42)`,
 		`_os.write((tars::Int32)status, 3);`,
 		`tars::Int32 eTemp3 = (tars::Int32)status;`,
+		`offset = OFFSET_FIRST;`,
 		`if (l.id != r.id) return l.id < r.id;`,
 		`class DemoServicePrxCallback : public tars::ServantProxyCallback`,
 		`class DemoServiceCoroPrxCallback : public DemoServicePrxCallback`,
@@ -81,6 +89,8 @@ module DemoApp
 		`tars::Future<DemoServicePrxCallbackPromise::PromiseechoPtr> promise_async_echo(`,
 		`class DemoServiceProxy : public tars::ServantProxy`,
 		`typedef tars::TC_AutoPtr<DemoServiceProxy> DemoServicePrx;`,
+		`DemoServiceProxy* tars_open_trace(bool traceParams = false)`,
+		`return (DemoServiceProxy*)ServantProxy::tars_open_trace(traceParams);`,
 		`tars_invoke(tars::TARSNORMAL, "echo"`,
 		`tars_invoke_async(callback ? tars::TARSNORMAL : tars::TARSONEWAY, "notify"`,
 		`class DemoService : public tars::Servant`,
@@ -97,6 +107,52 @@ module DemoApp
 		if !strings.Contains(code, want) {
 			t.Errorf("generated C++ header missing expected snippet %q", want)
 		}
+	}
+}
+
+func TestGenerateCppEnumFieldDefaults(t *testing.T) {
+	idl := `
+module EnumDefaults
+{
+	enum ImplicitZero
+	{
+		IMPLICIT_ZERO,
+		IMPLICIT_ONE
+	};
+
+	enum ExplicitNonZero
+	{
+		EXPLICIT_FIRST = 10,
+		EXPLICIT_SECOND = 20
+	};
+
+	struct Values
+	{
+		0 optional ImplicitZero implicitZero;
+		1 optional ExplicitNonZero explicitNonZero;
+		2 optional ExplicitNonZero explicitDefault = EXPLICIT_SECOND;
+	};
+};
+`
+
+	p := parser.NewParser(idl, "enum_defaults.tars", nil)
+	doc, err := p.ParseString(idl)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+
+	code := NewGenerator("").GenerateCode(doc, "enum_defaults")
+	for _, want := range []string{
+		"implicitZero = IMPLICIT_ZERO;",
+		"explicitNonZero = EXPLICIT_FIRST;",
+		"explicitDefault = EXPLICIT_SECOND;",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated C++ missing enum default %q", want)
+		}
+	}
+	if strings.Contains(code, "explicitNonZero = (EnumDefaults::ExplicitNonZero)0;") {
+		t.Error("non-zero enum field must not be initialized with numeric zero")
 	}
 }
 

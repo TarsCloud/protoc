@@ -356,11 +356,11 @@ func (g *Generator) generateStruct(s *ast.Struct, nsName string) string {
 	sb.WriteString("        {\n")
 	for _, f := range s.Fields {
 		if e, isE := g.isEnum(f.Type, nsName); isE {
-			if f.HasDefault && f.DefaultValue != "" {
-				sb.WriteString(fmt.Sprintf("            %s = %s;\n", f.Name, g.formatCppEnumDefault(e, f.Type, f.DefaultValue, nsName)))
-			} else {
-				sb.WriteString(fmt.Sprintf("            %s = (%s)0;\n", f.Name, g.toCppTypeWithNs(f.Type, nsName)))
+			defaultValue := ""
+			if f.HasDefault {
+				defaultValue = f.DefaultValue
 			}
+			sb.WriteString(fmt.Sprintf("            %s = %s;\n", f.Name, g.formatCppEnumDefault(e, f.Type, defaultValue, nsName)))
 			continue
 		}
 		defaultVal := g.getCppDefault(f)
@@ -651,6 +651,11 @@ func (g *Generator) generateInterface(iface *ast.Interface, nsName string) strin
 	sb.WriteString(fmt.Sprintf("        %sProxy* tars_set_timeout(int msecond)\n", iface.Name))
 	sb.WriteString("        {\n")
 	sb.WriteString(fmt.Sprintf("            return (%sProxy*)ServantProxy::tars_set_timeout(msecond);\n", iface.Name))
+	sb.WriteString("        }\n\n")
+
+	sb.WriteString(fmt.Sprintf("        %sProxy* tars_open_trace(bool traceParams = false)\n", iface.Name))
+	sb.WriteString("        {\n")
+	sb.WriteString(fmt.Sprintf("            return (%sProxy*)ServantProxy::tars_open_trace(traceParams);\n", iface.Name))
 	sb.WriteString("        }\n\n")
 
 	sb.WriteString(fmt.Sprintf("        static const char* tars_prxname() { return \"%sProxy\"; }\n", iface.Name))
@@ -1033,6 +1038,13 @@ func (g *Generator) toCppTypeWithNs(t ast.Type, nsName string) string {
 func (g *Generator) formatCppEnumDefault(e *ast.Enum, t ast.Type, raw string, currentNs string) string {
 	val := strings.TrimSpace(raw)
 	if val == "" {
+		// Match tars2cpp: an enum field without an IDL default is initialized
+		// to the first declared enumerator, rather than assuming its numeric
+		// value is zero. The latter is invalid for enums whose first value is
+		// explicitly set to a non-zero value.
+		if e != nil && len(e.Members) > 0 {
+			return g.formatCppEnumDefault(e, t, e.Members[0].Name, currentNs)
+		}
 		return fmt.Sprintf("(%s)0", g.toCppTypeWithNs(t, currentNs))
 	}
 	// Numeric literal default: cast to enum type

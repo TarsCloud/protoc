@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"go/format"
 	"go/token"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -105,16 +104,11 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 	if err != nil {
 		return err
 	}
-	for rel, data := range files {
-		fullPath := filepath.Join(g.baseDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(fullPath, data, 0644); err != nil {
-			return err
-		}
+	ctx := compiler.NewGeneratorContext(false)
+	if err := compiler.WriteFileMap(ctx, files); err != nil {
+		return err
 	}
-	return nil
+	return ctx.FlushToDir(g.baseDir)
 }
 
 // GenerateFiles renders all Go files for doc into an in-memory map[relPath][]byte.

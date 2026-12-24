@@ -15,7 +15,6 @@ package cpp
 import (
 	"crypto/md5"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -89,11 +88,11 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 		return nil
 	}
 	code := g.GenerateCode(doc, baseName)
-	if err := os.MkdirAll(g.baseDir, 0755); err != nil {
+	ctx := compiler.NewGeneratorContext(false)
+	if err := ctx.WriteFile(baseName+".h", []byte(code)); err != nil {
 		return err
 	}
-	filePath := filepath.Join(g.baseDir, baseName+".h")
-	return os.WriteFile(filePath, []byte(code), 0644)
+	return ctx.FlushToDir(g.baseDir)
 }
 
 // GenerateCode renders the complete C++ header containing all namespaces in doc.

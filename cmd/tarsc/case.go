@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -103,13 +102,12 @@ func generateCases(args []string, stdout io.Writer, lang i18n.Language) error {
 			}
 		}
 	}
-	if len(outputs) > 0 && dir != "" {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+	if len(outputs) > 0 {
+		ctx := compiler.NewGeneratorContext(false)
+		if err := compiler.WriteFileMap(ctx, outputs); err != nil {
 			return err
 		}
-	}
-	for filename, data := range outputs {
-		if err := os.WriteFile(filepath.Join(dir, filename), data, 0644); err != nil {
+		if err := ctx.FlushToDir(dir); err != nil {
 			return err
 		}
 	}

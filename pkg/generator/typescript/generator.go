@@ -14,8 +14,7 @@ package typescript
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/TarsCloud/protoc/pkg/ast"
@@ -54,15 +53,25 @@ func NewCodeGenerator() compiler.CodeGenerator {
 				copyReq.Options["ts"] = "true"
 				return node.NewCodeGenerator().Generate(&copyReq, ctx)
 			}
-			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
-			})
+			doc, err := req.ResolvedDocument(false)
+			if err != nil {
+				return err
+			}
+			return NewGenerator("").generate(ctx, doc)
 		},
 	}
 }
 
 // Generate generates TypeScript code for the document
-func (g *Generator) Generate(doc *ast.Document, baseName string) error {
+func (g *Generator) Generate(doc *ast.Document, _ string) error {
+	ctx := compiler.NewGeneratorContext(false)
+	if err := g.generate(ctx, doc); err != nil {
+		return err
+	}
+	return ctx.FlushToDir(g.baseDir)
+}
+
+func (g *Generator) generate(ctx *compiler.GeneratorContext, doc *ast.Document) error {
 	// First pass: collect all enums (including those from #include files)
 	for _, ns := range doc.IncludedNamespaces {
 		for _, e := range ns.Enums {
@@ -78,39 +87,39 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 	}
 
 	for _, ns := range doc.Namespaces {
-		if err := g.generateNamespace(ns, baseName); err != nil {
+		if err := g.generateNamespace(ctx, ns); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (g *Generator) generateNamespace(ns *ast.Namespace, baseName string) error {
+func (g *Generator) generateNamespace(ctx *compiler.GeneratorContext, ns *ast.Namespace) error {
 	// Generate types file (interfaces, enums, structs)
-	if err := g.generateTypesFile(ns, baseName); err != nil {
+	if err := g.generateTypesFile(ctx, ns); err != nil {
 		return err
 	}
 
 	// Generate client proxy file
 	if len(ns.Interfaces) > 0 {
-		if err := g.generateClientFile(ns, baseName); err != nil {
+		if err := g.generateClientFile(ctx, ns); err != nil {
 			return err
 		}
 		// Generate server interface file
-		if err := g.generateServerFile(ns, baseName); err != nil {
+		if err := g.generateServerFile(ctx, ns); err != nil {
 			return err
 		}
 	}
 
 	// Generate index file
-	if err := g.generateIndexFile(ns, baseName); err != nil {
+	if err := g.generateIndexFile(ctx, ns); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error {
+func (g *Generator) generateTypesFile(ctx *compiler.GeneratorContext, ns *ast.Namespace) error {
 	var sb strings.Builder
 
 	g.printHeader(&sb)
@@ -123,7 +132,7 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 		sb.WriteString("// ============ Constants ============\n\n")
 		for _, c := range ns.Consts {
 			tsType := g.toTSType(c.Type)
-			value := c.Value
+			value := g.formatValue(c.Type, c.Value)
 			sb.WriteString(fmt.Sprintf("export const %s: %s = %s;\n", c.Name, tsType, value))
 		}
 		sb.WriteString("\n")
@@ -147,17 +156,10 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 		}
 	}
 
-	// Write file
-	dir := filepath.Join(g.baseDir, strings.ToLower(ns.Name))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
-	filePath := filepath.Join(dir, "types.ts")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return ctx.WriteFile(strings.ToLower(ns.Name)+"/types.ts", []byte(sb.String()))
 }
 
-func (g *Generator) generateClientFile(ns *ast.Namespace, baseName string) error {
+func (g *Generator) generateClientFile(ctx *compiler.GeneratorContext, ns *ast.Namespace) error {
 	var sb strings.Builder
 
 	g.printHeader(&sb)
@@ -191,13 +193,10 @@ func (g *Generator) generateClientFile(ns *ast.Namespace, baseName string) error
 		sb.WriteString("\n")
 	}
 
-	// Write file
-	dir := filepath.Join(g.baseDir, strings.ToLower(ns.Name))
-	filePath := filepath.Join(dir, "client.ts")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return ctx.WriteFile(strings.ToLower(ns.Name)+"/client.ts", []byte(sb.String()))
 }
 
-func (g *Generator) generateServerFile(ns *ast.Namespace, baseName string) error {
+func (g *Generator) generateServerFile(ctx *compiler.GeneratorContext, ns *ast.Namespace) error {
 	var sb strings.Builder
 
 	g.printHeader(&sb)
@@ -235,13 +234,10 @@ func (g *Generator) generateServerFile(ns *ast.Namespace, baseName string) error
 		sb.WriteString("\n")
 	}
 
-	// Write file
-	dir := filepath.Join(g.baseDir, strings.ToLower(ns.Name))
-	filePath := filepath.Join(dir, "server.ts")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return ctx.WriteFile(strings.ToLower(ns.Name)+"/server.ts", []byte(sb.String()))
 }
 
-func (g *Generator) generateIndexFile(ns *ast.Namespace, baseName string) error {
+func (g *Generator) generateIndexFile(ctx *compiler.GeneratorContext, ns *ast.Namespace) error {
 	var sb strings.Builder
 
 	g.printHeader(&sb)
@@ -256,10 +252,7 @@ func (g *Generator) generateIndexFile(ns *ast.Namespace, baseName string) error 
 		sb.WriteString("export * from './server';\n")
 	}
 
-	// Write file
-	dir := filepath.Join(g.baseDir, strings.ToLower(ns.Name))
-	filePath := filepath.Join(dir, "index.ts")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return ctx.WriteFile(strings.ToLower(ns.Name)+"/index.ts", []byte(sb.String()))
 }
 
 func (g *Generator) printHeader(sb *strings.Builder) {
@@ -661,9 +654,25 @@ func (g *Generator) toTSType(t ast.Type) string {
 	return "unknown"
 }
 
+func (g *Generator) formatValue(t ast.Type, raw string) string {
+	if bt, ok := t.(*ast.BuiltinType); ok && bt.Kind == ast.KindString {
+		return node.QuoteJSString(node.UnwrapQuotedString(raw))
+	}
+	if ct, ok := t.(*ast.CustomType); ok && (ct.ResolvedEnum != nil || g.enums[ct.Name] || g.enums[ct.TypeName_]) {
+		if _, err := strconv.ParseInt(raw, 0, 64); err != nil {
+			member := raw
+			if idx := strings.LastIndex(raw, "::"); idx >= 0 {
+				member = raw[idx+2:]
+			}
+			return ct.TypeName_ + "." + member
+		}
+	}
+	return raw
+}
+
 func (g *Generator) getDefaultValue(f *ast.Field) string {
 	if f.HasDefault && f.DefaultValue != "" {
-		return f.DefaultValue
+		return g.formatValue(f.Type, f.DefaultValue)
 	}
 
 	return g.getTypeDefault(f.Type)

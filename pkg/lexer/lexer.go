@@ -676,6 +676,12 @@ func (l *Lexer) readNumber() Token {
 	return l.makeToken(TOKEN_INTEGER, value, startLine, startColumn)
 }
 
+// IsIdentifier checks a complete name using the IDL lexer, including its keyword rules.
+func IsIdentifier(name string) bool {
+	tok := NewLexer(name).nextTokenCore()
+	return tok.Type == TOKEN_IDENTIFIER && tok.Value == name
+}
+
 func (l *Lexer) readIdentifier() Token {
 	startLine := l.line
 	startColumn := l.column

@@ -22,7 +22,7 @@ On Windows use `.\tarsc.exe install --prefix C:\Tars`. Uninstall from the extrac
 
 ## Build, install and roll back
 
-From the compiler checkout, use `go build -o tarsc ./cmd/tarsc` for a host build. Packaging requires Go 1.21+ and Bash. The build records the source revision when available and marks uncommitted compiler changes as dirty.
+From the compiler checkout, use `go build -o tarsc ./cmd/tarsc` for a host build. Packaging requires Go 1.25+ and Bash. The build records the source revision when available and marks uncommitted compiler changes as dirty.
 
 ```bash
 bash build.sh dist

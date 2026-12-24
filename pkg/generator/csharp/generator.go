@@ -14,7 +14,6 @@ package csharp
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -24,6 +23,7 @@ import (
 
 // Generator generates C# code
 type Generator struct {
+	ctx     *compiler.GeneratorContext
 	baseDir string
 	request *compiler.GenerateRequest
 }
@@ -44,21 +44,29 @@ func NewCodeGenerator() compiler.CodeGenerator {
 			if req.Option("compat", "") == "tars2cs" {
 				return generateTup(req, ctx)
 			}
-			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				doc, err := req.ResolvedDocument(true)
-				if err != nil {
-					return err
-				}
-				g := NewGenerator(tmpDir)
-				g.request = req
-				return g.Generate(doc, req.BaseName)
-			})
+			doc, err := req.ResolvedDocument(true)
+			if err != nil {
+				return err
+			}
+			g := NewGenerator("")
+			g.request = req
+			return g.generate(ctx, doc, req.BaseName)
 		},
 	}
 }
 
 // Generate generates C# code for the document
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
+	ctx := compiler.NewGeneratorContext(false)
+	if err := g.generate(ctx, doc, baseName); err != nil {
+		return err
+	}
+	return ctx.FlushToDir(g.baseDir)
+}
+
+func (g Generator) generate(ctx *compiler.GeneratorContext, doc *ast.Document, baseName string) error {
+	g.ctx = ctx
+
 	for _, ns := range doc.MergedNamespaces() {
 		if err := g.generateNamespace(doc, ns, baseName); err != nil {
 			return err
@@ -68,12 +76,7 @@ func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 }
 
 func (g *Generator) generateNamespace(doc *ast.Document, ns *ast.Namespace, baseName string) error {
-	// Create output directory
-	nsDir := filepath.Join(g.baseDir, ns.Name)
-	if err := os.MkdirAll(nsDir, 0755); err != nil {
-		return err
-	}
-
+	nsDir := ns.Name
 	// Generate main file (data structures, enums, constants)
 	if err := g.generateMainFile(ns, nsDir, baseName); err != nil {
 		return err
@@ -1131,7 +1134,7 @@ func (g *Generator) generateCodecFile(ns *ast.Namespace, nsDir string) error {
 
 	// Write file
 	filePath := filepath.Join(nsDir, "TarsCodec.cs")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.ctx.WriteFile(filePath, []byte(sb.String()))
 }
 
 func (g *Generator) generatePrxFile(ns *ast.Namespace, iface *ast.Interface, nsDir string) error {
@@ -1618,14 +1621,10 @@ func (g *Generator) getMapKeyValueTypes(t ast.Type) (string, string) {
 	return "object", "object"
 }
 
-func (g *Generator) writeOwned(path, code string) error {
-	rel, err := filepath.Rel(g.baseDir, path)
-	if err != nil {
-		return err
-	}
+func (g *Generator) writeOwned(rel, code string) error {
 	marker, err := g.request.SourceMarker(rel, "//")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(marker+code), 0644)
+	return g.ctx.WriteFile(rel, []byte(marker+code))
 }

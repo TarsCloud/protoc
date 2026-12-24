@@ -153,6 +153,9 @@ func (p *Parser) Parse() (*ast.Document, error) {
 		return p.parseInternal(p.input)
 	}
 
+	if !ValidSourcePath(p.fileName) {
+		return nil, fmt.Errorf("invalid source path %q", p.fileName)
+	}
 	if p.sourceTree != nil {
 		content, resolved, err := p.sourceTree.Open(p.fileName)
 		if err != nil {
@@ -269,7 +272,7 @@ func (p *Parser) parseTopLevel() error {
 	case lexer.TOKEN_EOF:
 		return nil
 	default:
-		return p.error(i18n.Of(p.collector).Text("expected namespace, module, or #include, got %s", "应为 namespace、module 或 #include，实际为 %s"), token)
+		return p.error(fmt.Sprintf(i18n.Of(p.collector).Text("expected namespace, module, or #include, got %s", "应为 namespace、module 或 #include，实际为 %s"), token))
 	}
 }
 
@@ -283,6 +286,9 @@ func (p *Parser) parseInclude() error {
 
 	pathTok := p.current()
 	includePath := pathTok.Value
+	if !ValidSourcePath(includePath) {
+		return p.error(fmt.Sprintf(i18n.Of(p.collector).Text("invalid #include path %q", "无效的 #include 路径 %q"), includePath))
+	}
 	p.advance()
 
 	decl := &ast.IncludeDecl{
@@ -419,7 +425,7 @@ func (p *Parser) loadIncludeFile(includePath string) ([]byte, string, error) {
 	}
 
 	resolvedPath := p.resolveIncludePath(cleanInclude)
-	if resolvedPath == "" {
+	if resolvedPath == "" || !ValidSourcePath(resolvedPath) {
 		return nil, "", fmt.Errorf("%w: %s", ErrFileNotFound, cleanInclude)
 	}
 	data, err := os.ReadFile(resolvedPath)
@@ -558,7 +564,7 @@ func (p *Parser) parseNamespaceContent() error {
 		p.advance()
 		return nil
 	default:
-		return p.error(i18n.Of(p.collector).Text("unexpected token in namespace: %s", "命名空间中出现意外的标记: %s"), token)
+		return p.error(fmt.Sprintf(i18n.Of(p.collector).Text("unexpected token in namespace: %s", "命名空间中出现意外的标记: %s"), token))
 	}
 }
 
@@ -628,7 +634,7 @@ func (p *Parser) parseField() (*ast.Field, error) {
 	startTok := p.current()
 	tag, err := strconv.Atoi(startTok.Value)
 	if err != nil {
-		return nil, p.error(i18n.Of(p.collector).Text("invalid tag number: %s", "无效的标签编号: %s"), startTok.Value)
+		return nil, p.error(fmt.Sprintf(i18n.Of(p.collector).Text("invalid tag number: %s", "无效的标签编号: %s"), startTok.Value))
 	}
 	p.advance()
 
@@ -759,7 +765,7 @@ func (p *Parser) parseType() (ast.Type, error) {
 	case lexer.TOKEN_IDENTIFIER:
 		return p.parseCustomType()
 	default:
-		return nil, p.error(i18n.Of(p.collector).Text("expected type, got %s", "应为类型，实际为 %s"), token)
+		return nil, p.error(fmt.Sprintf(i18n.Of(p.collector).Text("expected type, got %s", "应为类型，实际为 %s"), token))
 	}
 }
 
@@ -889,7 +895,7 @@ func (p *Parser) parseEnum() error {
 				memberEnd = p.current()
 				val, err := strconv.ParseInt(memberEnd.Value, 0, 64)
 				if err != nil {
-					return p.error(i18n.Of(p.collector).Text("invalid enum integer %q", "无效的枚举整数 %q"), memberEnd.Value)
+					return p.error(fmt.Sprintf(i18n.Of(p.collector).Text("invalid enum integer %q", "无效的枚举整数 %q"), memberEnd.Value))
 				}
 				p.advance()
 				member.HasValue = true
@@ -910,7 +916,7 @@ func (p *Parser) parseEnum() error {
 					}
 				}
 				if !found {
-					return p.error(i18n.Of(p.collector).Text("unknown enum member reference: %s", "引用了未知的枚举成员: %s"), refName)
+					return p.error(fmt.Sprintf(i18n.Of(p.collector).Text("unknown enum member reference: %s", "引用了未知的枚举成员: %s"), refName))
 				}
 			} else {
 				return p.error(i18n.Of(p.collector).Text("expected integer value or enum member for enum value", "枚举值应为整数或枚举成员"))
@@ -1018,7 +1024,7 @@ func (p *Parser) parseConstValue() (string, error) {
 		if token.Type == lexer.TOKEN_INTEGER && len(digits) > 1 && digits[0] == '0' && digits[1] != 'x' && digits[1] != 'X' {
 			n, err := strconv.ParseInt(token.Value, 0, 64)
 			if err != nil {
-				return "", p.error(i18n.Of(p.collector).Text("invalid octal integer %q", "无效的八进制整数 %q"), token.Value)
+				return "", p.error(fmt.Sprintf(i18n.Of(p.collector).Text("invalid octal integer %q", "无效的八进制整数 %q"), token.Value))
 			}
 			p.advance()
 			return strconv.FormatInt(n, 10), nil
@@ -1379,13 +1385,13 @@ func (e *parseErr) Error() string {
 	return fmt.Sprintf("%s:%d:%d: %s", e.file, e.line, e.col, e.msg)
 }
 
-func (p *Parser) error(format string, args ...interface{}) error {
+func (p *Parser) error(msg string) error {
 	token := p.current()
 	return &parseErr{
 		file: p.fileName,
 		line: token.Line,
 		col:  token.Column,
-		msg:  fmt.Sprintf(format, args...),
+		msg:  msg,
 	}
 }
 

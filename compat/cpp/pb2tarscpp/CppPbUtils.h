@@ -7,7 +7,10 @@
 
 #include <string>
 
+// Returns an empty string for an unsafe or non-canonical name.
 std::string ProtoFileBaseName(const std::string& fullName);
+
+std::string GenParseFailure(const std::string& message, const std::string& buffer, int indent);
 
 extern const std::string kDeclaration;
 extern const std::string kIndent;

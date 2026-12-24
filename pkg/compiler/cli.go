@@ -20,8 +20,10 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/TarsCloud/protoc/internal/i18n"
+	"github.com/TarsCloud/protoc/internal/output"
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/parser"
 )
@@ -207,7 +209,7 @@ func (cli *CommandLineInterface) Run(args []string) int {
 	c.applyLegacyJavaFlags(opts)
 
 	if len(opts.inputFiles) == 0 && len(opts.descriptorSetIn) == 0 {
-		c.printError(c.lang.Text("No input files specified", "未指定输入文件"))
+		c.printError("%s", c.lang.Text("No input files specified", "未指定输入文件"))
 		fmt.Fprintln(c.stderr)
 		fmt.Fprintln(c.stderr, c.lang.Text("Usage: tarsc [--<lang>_out=[opts:]<dir> | -o <lang>:<dir>] <file.tars>...", "用法: tarsc [--<lang>_out=[opts:]<目录> | -o <语言>:<目录>] <tars文件>..."))
 		fmt.Fprintln(c.stderr, c.lang.Text("Run 'tarsc --help' for details", "运行 'tarsc --help' 查看详细帮助"))
@@ -216,7 +218,7 @@ func (cli *CommandLineInterface) Run(args []string) int {
 
 	hasAction := len(opts.outputs) > 0 || opts.descriptorSetOut != "" || opts.printFreeTags
 	if !hasAction {
-		c.printError(c.lang.Text("No output language or action specified", "未指定输出语言或操作"))
+		c.printError("%s", c.lang.Text("No output language or action specified", "未指定输出语言或操作"))
 		fmt.Fprintln(c.stderr)
 		fmt.Fprintln(c.stderr, c.lang.Text("Use --<lang>_out=<dir> or -o <lang>:<dir> to select an output, for example:", "请使用 --<lang>_out=<目录> 或 -o <语言>:<目录> 指定输出，例如:"))
 		fmt.Fprintln(c.stderr, "  tarsc --go_out=./output message.tars")
@@ -399,6 +401,20 @@ func (cli *CommandLineInterface) Run(args []string) int {
 		c.printError("%v", err)
 		return 1
 	}
+	// Validate the entire Make rule before publishing even the first output.
+	var dependencyData []byte
+	if opts.dependencyOut != "" {
+		targets := append([]string(nil), allGeneratedOutputs...)
+		if opts.descriptorSetOut != "" {
+			targets = append(targets, opts.descriptorSetOut)
+		}
+		data, err := dependencyRule(targets, buildInputs(opts, primaryFiles))
+		if err != nil {
+			c.printError("%v", err)
+			return 1
+		}
+		dependencyData = data
+	}
 	for _, target := range targetOrder {
 		if err := contextsByTarget[filepath.Clean(target)].Flush(target); err != nil {
 			c.printError(c.lang.Text("Failed to write output %q: %v", "写入输出 %q 失败: %v"), target, err)
@@ -417,13 +433,8 @@ func (cli *CommandLineInterface) Run(args []string) int {
 		}
 	}
 
-	// Write --dependency_out Makefile dependency file if requested.
 	if opts.dependencyOut != "" {
-		targets := allGeneratedOutputs
-		if opts.descriptorSetOut != "" {
-			targets = append(targets, opts.descriptorSetOut)
-		}
-		if err := writeDependencyFile(opts.dependencyOut, targets, buildInputs(opts, primaryFiles)); err != nil {
+		if err := output.WriteFile(opts.dependencyOut, dependencyData); err != nil {
 			c.printError(c.lang.Text("Failed to write dependencies to %q: %v", "写入依赖文件 %q 失败: %v"), opts.dependencyOut, err)
 			return 1
 		}
@@ -437,7 +448,7 @@ func (cli *CommandLineInterface) Run(args []string) int {
 			Files   []string `json:"files"`
 		}{c.version, files}, "", "  ")
 		if err == nil {
-			err = atomicWriteFile(opts.manifestOut, append(data, '\n'), 0644)
+			err = output.WriteFile(opts.manifestOut, append(data, '\n'))
 		}
 		if err != nil {
 			c.printError("manifest: %v", err)
@@ -446,7 +457,7 @@ func (cli *CommandLineInterface) Run(args []string) int {
 	}
 	if len(opts.outputs) > 0 {
 		fmt.Fprintln(c.stdout)
-		c.printSuccess(c.lang.Text("Code generation complete!", "代码生成完成!"))
+		c.printSuccess("%s", c.lang.Text("Code generation complete!", "代码生成完成!"))
 		c.printSuccess(c.lang.Text("  Files processed: %d", "  处理文件: %d 个"), len(primaryFiles))
 		c.printSuccess(c.lang.Text("  Files generated: %d", "  生成文件: %d 个"), totalGenerated)
 	}
@@ -486,6 +497,9 @@ func InputTree(inputFiles, rawIncludes []string, collector parser.ErrorCollector
 
 	// Map explicit -I / --tars_path / --proto_path entries first.
 	for _, raw := range rawIncludes {
+		if !parser.ValidSourcePath(raw) {
+			return nil, i18n.Errorf("invalid include path %q", "无效的包含路径 %q", raw)
+		}
 		for _, part := range strings.Split(raw, ";") {
 			part = strings.TrimSpace(part)
 			if part == "" {
@@ -502,6 +516,9 @@ func InputTree(inputFiles, rawIncludes []string, collector parser.ErrorCollector
 
 	// Also map each input file's directory so sibling #includes resolve smoothly.
 	for _, inputFile := range inputFiles {
+		if !parser.ValidSourcePath(inputFile) {
+			return nil, i18n.Errorf("invalid source path %q", "无效的源文件路径 %q", inputFile)
+		}
 		if _, err := os.Stat(inputFile); os.IsNotExist(err) {
 			return nil, i18n.Errorf("File not found: %s", "文件不存在: %s", inputFile)
 		}
@@ -1051,31 +1068,73 @@ func buildInputs(opts *parsedCLIOptions, primaries []*FileDescriptor) []string {
 	return deps
 }
 
-func writeDependencyFile(depFile string, outputs, deps []string) error {
-	if len(outputs) == 0 {
-		return i18n.Errorf("--dependency_out requires code or descriptor output", "--dependency_out 需要代码或描述符输出")
+// Only emit names whose Make syntax is unambiguous. In particular, a
+// backslash can change the meaning of the following space, # or newline.
+func makePath(name string) (string, error) {
+	var b strings.Builder
+	if name == "" {
+		return "", i18n.Errorf("empty Make path", "Make 路径为空")
 	}
-	escapeMake := func(s string) string {
-		s = strings.ReplaceAll(s, "$", "$$")
-		s = strings.ReplaceAll(s, " ", `\ `)
-		s = strings.ReplaceAll(s, "#", `\#`)
-		return s
+	// Make expands a leading tilde. An embedded one is ordinary data,
+	// including Windows short directory names such as RUNNER~1.
+	if strings.HasPrefix(name, "~") {
+		return "", i18n.Errorf("cannot represent path %q in --dependency_out", "路径 %q 无法安全写入 --dependency_out", name)
 	}
+	path := filepath.ToSlash(name)
+	if volume := filepath.VolumeName(name); len(volume) == 2 && volume[1] == ':' && filepath.IsAbs(name) {
+		b.WriteByte(volume[0])
+		b.WriteString("\\:")
+		path = path[2:]
+	}
+	for _, r := range path {
+		switch r {
+		case '$':
+			b.WriteString("$$")
+		case ' ', '#':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case '/', '.', '-', '_', '+', '@', ',', '~':
+			b.WriteRune(r)
+		default:
+			if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) {
+				return "", i18n.Errorf("cannot represent path %q in --dependency_out", "路径 %q 无法安全写入 --dependency_out", name)
+			}
+			b.WriteRune(r)
+		}
+	}
+	return b.String(), nil
+}
 
+func dependencyRule(outputs, deps []string) ([]byte, error) {
+	if len(outputs) == 0 {
+		return nil, i18n.Errorf("--dependency_out requires code or descriptor output", "--dependency_out 需要代码或描述符输出")
+	}
 	var sb strings.Builder
 	for i, target := range outputs {
+		token, err := makePath(target)
+		if err != nil {
+			return nil, err
+		}
 		if i > 0 {
 			sb.WriteByte(' ')
+		} else if len(outputs) > 1 && !strings.ContainsAny(token, "./") {
+			// A bare first word followed by another target can be a Make
+			// directive. A single target is immediately followed by a colon.
+			sb.WriteString("./")
 		}
-		sb.WriteString(escapeMake(target))
+		sb.WriteString(token)
 	}
 	sb.WriteString(":")
 	for _, d := range deps {
+		token, err := makePath(d)
+		if err != nil {
+			return nil, err
+		}
 		sb.WriteString(" \\\n  ")
-		sb.WriteString(escapeMake(d))
+		sb.WriteString(token)
 	}
 	sb.WriteString("\n")
-	return atomicWriteFile(depFile, []byte(sb.String()), 0644)
+	return []byte(sb.String()), nil
 }
 
 type docStats struct {
@@ -1173,10 +1232,10 @@ func (c *CommandLineInterface) description(g CodeGenerator) string {
 func (c *CommandLineInterface) printUsage() {
 	w := c.stderr
 	fmt.Fprintf(w, c.lang.Text("%s%starsc%s - Tars IDL compiler (protoc architecture)\n", "%s%starsc%s - Tars IDL 编译器 (protoc 架构)\n"), c.colorBold, c.colorCyan, c.colorReset)
-	fmt.Fprintf(w, c.lang.Text("Compile Tars IDL into source code or a FileDescriptorSet, or use external plugins.\n\n", "将 Tars IDL 文件编译为多种编程语言代码、FileDescriptorSet 或通过外部插件扩展\n\n"))
+	fmt.Fprint(w, c.lang.Text("Compile Tars IDL into source code or a FileDescriptorSet, or use external plugins.\n\n", "将 Tars IDL 文件编译为多种编程语言代码、FileDescriptorSet 或通过外部插件扩展\n\n"))
 
 	fmt.Fprintf(w, c.lang.Text("%sUsage:%s\n", "%s用法:%s\n"), c.colorBold, c.colorReset)
-	fmt.Fprintf(w, c.lang.Text("  tarsc [options] [@argfile] <file.tars>...\n", "  tarsc [选项] [@argfile] <tars文件>...\n"))
+	fmt.Fprint(w, c.lang.Text("  tarsc [options] [@argfile] <file.tars>...\n", "  tarsc [选项] [@argfile] <tars文件>...\n"))
 	fmt.Fprintln(w, c.lang.Text("  tarsc install|uninstall|resolve|bundle|share [options]  See each command's --help", "  tarsc install|uninstall|resolve|bundle|share [选项]  使用子命令 --help 查看说明"))
 	fmt.Fprintln(w, "  tarsc merge [--out=FILE] INPUT.tars ...")
 	fmt.Fprintln(w, "  tarsc list | use VERSION[@SHA256] | rollback")

@@ -18,7 +18,13 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
+
+// ValidSourcePath rejects control characters before trimming or resolving paths.
+func ValidSourcePath(name string) bool {
+	return strings.IndexFunc(name, unicode.IsControl) < 0 && !strings.ContainsAny(name, "\u2028\u2029")
+}
 
 // ErrFileNotFound is returned by SourceTree.Open when a virtual path cannot be located.
 var ErrFileNotFound = errors.New("source file not found")
@@ -65,6 +71,10 @@ func (d *DiskSourceTree) LastError() string {
 // VirtualFileToDiskFile resolves a virtual import path to a concrete disk path.
 func (d *DiskSourceTree) VirtualFileToDiskFile(virtualPath string) (string, bool) {
 	d.lastErr = ""
+	if !ValidSourcePath(virtualPath) {
+		d.lastErr = "invalid virtual path"
+		return "", false
+	}
 	if virtualPath == "" {
 		d.lastErr = "empty virtual path"
 		return "", false
@@ -93,6 +103,9 @@ func (d *DiskSourceTree) VirtualFileToDiskFile(virtualPath string) (string, bool
 		candidate := m.diskPath
 		if rel != "" {
 			candidate = filepath.Join(m.diskPath, filepath.FromSlash(rel))
+		}
+		if !ValidSourcePath(candidate) {
+			continue
 		}
 		info, err := os.Stat(candidate)
 		if err == nil && !info.IsDir() {
@@ -152,6 +165,9 @@ func (d *DiskSourceTree) DiskFileToVirtualFile(diskPath string) (virtualPath str
 
 // Open resolves virtualPath through the mapped roots and reads its bytes.
 func (d *DiskSourceTree) Open(virtualPath string) ([]byte, string, error) {
+	if !ValidSourcePath(virtualPath) {
+		return nil, "", fmt.Errorf("invalid source path %q", virtualPath)
+	}
 	if diskPath, ok := d.VirtualFileToDiskFile(virtualPath); ok {
 		data, err := os.ReadFile(diskPath)
 		if err != nil {
@@ -208,12 +224,18 @@ func NewMemorySourceTree(files map[string]string) *MemorySourceTree {
 
 // AddFile registers or overwrites a virtual file in memory.
 func (m *MemorySourceTree) AddFile(virtualPath, content string) {
+	if !ValidSourcePath(virtualPath) {
+		return
+	}
 	norm := normalizeVirtualPath(virtualPath)
 	m.files[norm] = []byte(content)
 }
 
 // Open looks up virtualPath in memory and returns a copy of its contents.
 func (m *MemorySourceTree) Open(virtualPath string) ([]byte, string, error) {
+	if !ValidSourcePath(virtualPath) {
+		return nil, "", fmt.Errorf("invalid source path %q", virtualPath)
+	}
 	norm := normalizeVirtualPath(virtualPath)
 	if data, ok := m.files[norm]; ok {
 		cp := make([]byte, len(data))

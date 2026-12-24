@@ -73,7 +73,7 @@ func field(w wire, name string, tag int, required, out bool, def string) string 
 		if w.kind == "Int64" && w.ts == "string" {
 			def = strconv.Quote(decimalLong(def))
 		} else if w.kind == "String" {
-			def = strconv.Quote(strings.TrimSuffix(strings.TrimPrefix(def, `"`), `"`))
+			def = QuoteJSString(UnwrapQuotedString(def))
 		}
 		if w.kind == "Int32" && w.ts != "number" && !strings.ContainsAny(def[:1], "-0123456789") {
 			parts := strings.Split(def, "::")
@@ -223,7 +223,7 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 			for _, c := range ns.Consts {
 				value := c.Value
 				if c.Type.TypeName() == "string" {
-					value = strconv.Quote(strings.TrimSuffix(strings.TrimPrefix(value, "\""), "\""))
+					value = QuoteJSString(UnwrapQuotedString(value))
 				}
 				w := describe(c.Type, n)
 				if ct, ok := c.Type.(*ast.CustomType); ok && ct.ResolvedEnum != nil {

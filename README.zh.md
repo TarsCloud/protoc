@@ -19,7 +19,7 @@ tars2cpp --version --lang=en
 
 校验并解压宿主机 ZIP 后执行 `./tarsc install --prefix "$HOME/.local"`。安装、版本解析及 SDK 组装均内置于同一个程序，无需 Python。详见[安装和卸载](docs/distribution.zh.md)。
 
-从同一份 .tars 定义生成多种语言的结构、枚举和接口。源码构建需要 Go 1.21+。在此仓库根目录运行以下命令。
+从同一份 .tars 定义生成多种语言的结构、枚举和接口。源码构建需要 Go 1.25+。在此仓库根目录运行以下命令。
 
 ```bash
 go build -o tarsc ./cmd/tarsc
@@ -27,7 +27,9 @@ go build -o tarsc ./cmd/tarsc
 ./tarsc -o cpp:gen/cpp -o java:gen/java -o rust:gen/rust --manifest_out=gen/files.json hello.tars
 ```
 
-可使用 -I 设置 IDL 搜索路径，--dependency_out 记录依赖，--help 查看选项。支持生成代码的语言与已通过运行时验证的语言范围见候选包指南。现有项目默认工具保持不变。
+可使用 -I 设置 IDL 搜索路径，--dependency_out 记录依赖，--help 查看选项。输出路径请使用真实目录和普通文件，生成代码、归档及辅助文件时会拒绝符号链接。写入 Make 依赖时会转义空格、`$` 和 `#`。遇到无法安全表示的文件名，请重命名文件或省略依赖输出选项。可选的 `pb2tarscpp` 插件接受可移植的 `.proto` 和 `.protodevel` 相对路径。
+
+支持生成代码的语言与已通过运行时验证的语言范围见候选包指南。现有项目默认工具保持不变。
 
 [Push Callback 使用与测试](test/interop/PUSH.md)覆盖 10 种客户端和 9 种服务端。可用 `./build.sh test-interop --push` 验证基础四种语言。
 

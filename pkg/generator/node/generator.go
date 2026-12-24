@@ -14,9 +14,10 @@ package node
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/TarsCloud/protoc/pkg/ast"
 	"github.com/TarsCloud/protoc/pkg/compiler"
@@ -43,29 +44,39 @@ func NewCodeGenerator() compiler.CodeGenerator {
 			if req.Options["compat"] == "tars2node" || req.Options["runtime"] == "tars" {
 				return classic(req, ctx)
 			}
-			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				return NewGenerator(tmpDir).Generate(req.Document, req.BaseName)
-			})
+			doc, err := req.ResolvedDocument(false)
+			if err != nil {
+				return err
+			}
+			return NewGenerator("").generate(ctx, doc, req.BaseName)
 		},
 	}
 }
 
 // Generate generates Node.js code for the document
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
+	ctx := compiler.NewGeneratorContext(false)
+	if err := g.generate(ctx, doc, baseName); err != nil {
+		return err
+	}
+	return ctx.FlushToDir(g.baseDir)
+}
+
+func (g *Generator) generate(ctx *compiler.GeneratorContext, doc *ast.Document, baseName string) error {
 	for _, ns := range doc.Namespaces {
 		// Generate JavaScript
-		if err := g.generateJS(doc, ns, baseName); err != nil {
+		if err := g.generateJS(ctx, ns, baseName); err != nil {
 			return err
 		}
 		// Generate TypeScript definitions
-		if err := g.generateDTS(doc, ns, baseName); err != nil {
+		if err := g.generateDTS(ctx, ns, baseName); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (g *Generator) generateJS(doc *ast.Document, ns *ast.Namespace, baseName string) error {
+func (g *Generator) generateJS(ctx *compiler.GeneratorContext, ns *ast.Namespace, baseName string) error {
 	var sb strings.Builder
 
 	// Header
@@ -101,17 +112,10 @@ func (g *Generator) generateJS(doc *ast.Document, ns *ast.Namespace, baseName st
 
 	sb.WriteString(fmt.Sprintf("module.exports = %s;\n", ns.Name))
 
-	// Write file
-	dir := filepath.Join(g.baseDir, ns.Name)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
-	filePath := filepath.Join(dir, baseName+".js")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return ctx.WriteFile(ns.Name+"/"+baseName+".js", []byte(sb.String()))
 }
 
-func (g *Generator) generateDTS(doc *ast.Document, ns *ast.Namespace, baseName string) error {
+func (g *Generator) generateDTS(ctx *compiler.GeneratorContext, ns *ast.Namespace, baseName string) error {
 	var sb strings.Builder
 
 	// Header
@@ -143,10 +147,7 @@ func (g *Generator) generateDTS(doc *ast.Document, ns *ast.Namespace, baseName s
 	sb.WriteString("}\n\n")
 	sb.WriteString(fmt.Sprintf("export = %s;\n", ns.Name))
 
-	// Write file
-	dir := filepath.Join(g.baseDir, ns.Name)
-	filePath := filepath.Join(dir, baseName+".d.ts")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return ctx.WriteFile(ns.Name+"/"+baseName+".d.ts", []byte(sb.String()))
 }
 
 func (g *Generator) generateEnumJS(e *ast.Enum, nsName string) string {
@@ -374,6 +375,9 @@ func (g *Generator) toTSType(t ast.Type) string {
 
 func (g *Generator) getJSDefault(f *ast.Field) string {
 	if f.HasDefault && f.DefaultValue != "" {
+		if bt, ok := f.Type.(*ast.BuiltinType); ok && bt.Kind == ast.KindString {
+			return QuoteJSString(UnwrapQuotedString(f.DefaultValue))
+		}
 		return f.DefaultValue
 	}
 
@@ -435,4 +439,56 @@ func (g *Generator) getWriteMethod(t ast.Type) string {
 
 func (g *Generator) getReadMethod(t ast.Type) string {
 	return g.getWriteMethod(t)
+}
+
+// UnwrapQuotedString removes a single layer of enclosing double quotes from an
+// AST string literal representation.
+func UnwrapQuotedString(raw string) string {
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		return raw[1 : len(raw)-1]
+	}
+	return raw
+}
+
+// QuoteJSString encodes s as a double-quoted JavaScript/TypeScript string literal.
+func QuoteJSString(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s) + 2)
+	sb.WriteByte('"')
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			fmt.Fprintf(&sb, `\u%04x`, s[i])
+			i++
+			continue
+		}
+		i += size
+		switch r {
+		case '\\':
+			sb.WriteString(`\\`)
+		case '"':
+			sb.WriteString(`\"`)
+		case '\b':
+			sb.WriteString(`\b`)
+		case '\f':
+			sb.WriteString(`\f`)
+		case '\n':
+			sb.WriteString(`\n`)
+		case '\r':
+			sb.WriteString(`\r`)
+		case '\t':
+			sb.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f || r == 0x2028 || r == 0x2029 || (r <= 0xffff && !unicode.IsPrint(r)) {
+				fmt.Fprintf(&sb, `\u%04x`, r)
+			} else if r > 0xffff && !unicode.IsPrint(r) {
+				r1, r2 := utf16.EncodeRune(r)
+				fmt.Fprintf(&sb, `\u%04x\u%04x`, r1, r2)
+			} else {
+				sb.WriteRune(r)
+			}
+		}
+	}
+	sb.WriteByte('"')
+	return sb.String()
 }

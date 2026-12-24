@@ -48,7 +48,9 @@ Run `tarsc --list-langs` to print this list at runtime.
 go build -o tarsc ./cmd/tarsc
 ```
 
-Requires Go 1.21+.
+Building from source requires Go 1.25+ for directory-relative file publication.
+
+Use real directories and regular files for compiler outputs. The compiler rejects symbolic links along output paths, including archive and auxiliary files. For `--dependency_out`, spaces, `$` and `#` are escaped. If a filename contains unsupported Make syntax, rename the file or omit the dependency option. The optional `pb2tarscpp` plugin accepts portable relative `.proto` and `.protodevel` paths.
 
 ## Compiler Architecture (`pkg/compiler`)
 

@@ -14,7 +14,6 @@ package swift
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -25,6 +24,7 @@ import (
 
 // Generator generates Swift code
 type Generator struct {
+	ctx              *compiler.GeneratorContext
 	baseDir          string
 	modelsOnly       bool
 	namespaced       bool
@@ -49,31 +49,39 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangDescription: "Swift 代码 (struct/protocol/async)",
 		LangFileExt:     ".swift",
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
-			return compiler.RunDirGeneratorIntoContext(ctx, func(tmpDir string) error {
-				g := NewGenerator(tmpDir)
-				g.modelsOnly = req.BoolOption("models_only", false)
-				g.codecOnly = req.BoolOption("codec_only", false)
-				if g.codecOnly && g.modelsOnly {
-					return i18n.Errorf("codec_only and models_only are mutually exclusive", "codec_only 和 models_only 不能同时使用")
-				}
-				if g.modelsOnly {
-					g.prepareModels(req)
-					g.request = req
-				} else if req.BoolOption("namespaced", false) {
-					return i18n.Errorf("Swift namespaced requires models_only", "Swift namespaced 需要 models_only")
-				}
-				doc, err := req.ResolvedDocument(true)
-				if err != nil {
-					return err
-				}
-				return g.Generate(doc, req.BaseName)
-			})
+			g := NewGenerator("")
+			g.modelsOnly = req.BoolOption("models_only", false)
+			g.codecOnly = req.BoolOption("codec_only", false)
+			if g.codecOnly && g.modelsOnly {
+				return i18n.Errorf("codec_only and models_only are mutually exclusive", "codec_only 和 models_only 不能同时使用")
+			}
+			if g.modelsOnly {
+				g.prepareModels(req)
+				g.request = req
+			} else if req.BoolOption("namespaced", false) {
+				return i18n.Errorf("Swift namespaced requires models_only", "Swift namespaced 需要 models_only")
+			}
+			doc, err := req.ResolvedDocument(true)
+			if err != nil {
+				return err
+			}
+			return g.generate(ctx, doc, req.BaseName)
 		},
 	}
 }
 
 // Generate generates Swift code for the document
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
+	ctx := compiler.NewGeneratorContext(false)
+	if err := g.generate(ctx, doc, baseName); err != nil {
+		return err
+	}
+	return ctx.FlushToDir(g.baseDir)
+}
+
+func (g Generator) generate(ctx *compiler.GeneratorContext, doc *ast.Document, baseName string) error {
+	g.ctx = ctx
+
 	// First pass: collect all enums (including those from #include files)
 	for _, ns := range doc.IncludedNamespaces {
 		for _, e := range ns.Enums {
@@ -182,16 +190,12 @@ func (g *Generator) generateTypesFile(ns *ast.Namespace, baseName string) error 
 	}
 
 	// Write file
-	dir := filepath.Join(g.baseDir, ns.Name)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
+	dir := ns.Name
 	if g.codecOnly {
 		name = baseName
 	}
 	filePath := filepath.Join(dir, name+"Types.swift")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.ctx.WriteFile(filePath, []byte(sb.String()))
 }
 
 func (g *Generator) generateClientFile(ns *ast.Namespace, baseName string) error {
@@ -209,9 +213,9 @@ func (g *Generator) generateClientFile(ns *ast.Namespace, baseName string) error
 	}
 
 	// Write file
-	dir := filepath.Join(g.baseDir, ns.Name)
+	dir := ns.Name
 	filePath := filepath.Join(dir, ns.Name+"Client.swift")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.ctx.WriteFile(filePath, []byte(sb.String()))
 }
 
 func (g *Generator) generateServerFile(ns *ast.Namespace, baseName string) error {
@@ -231,9 +235,9 @@ func (g *Generator) generateServerFile(ns *ast.Namespace, baseName string) error
 	}
 
 	// Write file
-	dir := filepath.Join(g.baseDir, ns.Name)
+	dir := ns.Name
 	filePath := filepath.Join(dir, ns.Name+"Server.swift")
-	return os.WriteFile(filePath, []byte(sb.String()), 0644)
+	return g.ctx.WriteFile(filePath, []byte(sb.String()))
 }
 
 func (g *Generator) printHeader(sb *strings.Builder) {

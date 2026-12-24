@@ -15,7 +15,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"io"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -24,6 +23,7 @@ import (
 	"time"
 
 	"github.com/TarsCloud/protoc/internal/i18n"
+	"github.com/TarsCloud/protoc/internal/output"
 )
 
 // InsertionPointPrefix is the marker token used for insertion points in generated files,
@@ -297,33 +297,24 @@ func (c *GeneratorContext) FlushToDir(outDir string) error {
 
 	sort.Strings(paths)
 
-	if err := os.MkdirAll(outDir, 0755); err != nil {
+	root, err := output.OpenDir(outDir)
+	if err != nil {
 		return i18n.Errorf("create output directory %q: %w", "创建输出目录 %q 失败: %w", outDir, err)
 	}
-
-	absOutDir, err := filepath.Abs(outDir)
-	if err != nil {
-		absOutDir = filepath.Clean(outDir)
-	}
+	defer root.Close()
 
 	for _, rel := range paths {
-		var destPath string
-		if c.allowPathEscape && filepath.IsAbs(rel) {
-			destPath = filepath.Clean(rel)
-		} else {
-			destPath = filepath.Join(absOutDir, filepath.FromSlash(rel))
-		}
-
-		// Defense-in-depth check against escape after filepath.Join.
-		if !c.allowPathEscape {
-			relCheck, relErr := filepath.Rel(absOutDir, destPath)
-			if relErr != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
-				return i18n.Errorf("output path %q escapes output directory %q", "输出路径 %q 超出输出目录 %q", rel, outDir)
+		name := filepath.FromSlash(rel)
+		if c.allowPathEscape && !filepath.IsLocal(name) {
+			if !filepath.IsAbs(name) {
+				name = filepath.Join(outDir, name)
 			}
+			err = output.WriteFile(name, snapshot[rel])
+		} else {
+			err = output.WriteAt(root, name, snapshot[rel])
 		}
-
-		if err := atomicWriteFile(destPath, snapshot[rel], 0644); err != nil {
-			return i18n.Errorf("write %q: %w", "写入 %q 失败: %w", destPath, err)
+		if err != nil {
+			return i18n.Errorf("write %q: %w", "写入 %q 失败: %w", name, err)
 		}
 	}
 	return nil
@@ -344,98 +335,34 @@ func (c *GeneratorContext) FlushToZip(zipPath string) error {
 
 	sort.Strings(paths)
 
-	parentDir := filepath.Dir(zipPath)
-	if parentDir != "" && parentDir != "." {
-		if err := os.MkdirAll(parentDir, 0755); err != nil {
-			return i18n.Errorf("create archive directory %q: %w", "创建归档目录 %q 失败: %w", parentDir, err)
-		}
-	}
+	return output.Create(zipPath, func(tmpFile io.Writer) error {
+		zw := zip.NewWriter(tmpFile)
+		// Use a deterministic timestamp for reproducible archive builds.
+		fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	tmpFile, err := os.CreateTemp(parentDir, ".tarsc-zip-*")
-	if err != nil {
-		return i18n.Errorf("create temp zip file: %w", "创建临时 ZIP 文件失败: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
+		for _, rel := range paths {
+			hdr := &zip.FileHeader{
+				Name:     strings.TrimPrefix(rel, "/"),
+				Method:   zip.Deflate,
+				Modified: fixedTime,
+			}
+			hdr.SetMode(0644)
+			w, err := zw.CreateHeader(hdr)
+			if err != nil {
+				_ = zw.Close()
+				return i18n.Errorf("create zip entry %q: %w", "创建 ZIP 条目 %q 失败: %w", rel, err)
+			}
+			if _, err := w.Write(snapshot[rel]); err != nil {
+				_ = zw.Close()
+				return i18n.Errorf("write zip entry %q: %w", "写入 ZIP 条目 %q 失败: %w", rel, err)
+			}
 		}
-	}()
 
-	zw := zip.NewWriter(tmpFile)
-	// Use a deterministic timestamp for reproducible archive builds.
-	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	for _, rel := range paths {
-		hdr := &zip.FileHeader{
-			Name:     strings.TrimPrefix(rel, "/"),
-			Method:   zip.Deflate,
-			Modified: fixedTime,
+		if err := zw.Close(); err != nil {
+			return i18n.Errorf("finalize zip %q: %w", "完成 ZIP 归档 %q 失败: %w", zipPath, err)
 		}
-		hdr.SetMode(0644)
-		w, err := zw.CreateHeader(hdr)
-		if err != nil {
-			_ = zw.Close()
-			_ = tmpFile.Close()
-			return i18n.Errorf("create zip entry %q: %w", "创建 ZIP 条目 %q 失败: %w", rel, err)
-		}
-		if _, err := w.Write(snapshot[rel]); err != nil {
-			_ = zw.Close()
-			_ = tmpFile.Close()
-			return i18n.Errorf("write zip entry %q: %w", "写入 ZIP 条目 %q 失败: %w", rel, err)
-		}
-	}
-
-	if err := zw.Close(); err != nil {
-		_ = tmpFile.Close()
-		return i18n.Errorf("finalize zip %q: %w", "完成 ZIP 归档 %q 失败: %w", zipPath, err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return i18n.Errorf("close temp zip %q: %w", "关闭临时 ZIP 文件 %q 失败: %w", tmpPath, err)
-	}
-	if err := os.Chmod(tmpPath, 0644); err != nil {
-		return i18n.Errorf("chmod zip %q: %w", "修改 ZIP 文件 %q 权限失败: %w", tmpPath, err)
-	}
-	if err := os.Rename(tmpPath, zipPath); err != nil {
-		return i18n.Errorf("rename zip to %q: %w", "重命名 ZIP 文件为 %q 失败: %w", zipPath, err)
-	}
-	cleanup = false
-	return nil
-}
-
-func atomicWriteFile(destPath string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(destPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tarsc-out-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmpPath, perm); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+		return nil
+	})
 }
 
 type contextWriter struct {

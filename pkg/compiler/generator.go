@@ -180,6 +180,9 @@ func RunDirGeneratorIntoContext(ctx *GeneratorContext, fn func(tmpDir string) er
 		if d.IsDir() {
 			return nil
 		}
+		if !d.Type().IsRegular() {
+			return i18n.Errorf("invalid staged output %q", "无效的暂存输出 %q", p)
+		}
 		rel, err := filepath.Rel(tmpDir, p)
 		if err != nil {
 			return err
@@ -192,8 +195,13 @@ func RunDirGeneratorIntoContext(ctx *GeneratorContext, fn func(tmpDir string) er
 	}
 	sort.Strings(relPaths)
 
+	root, err := os.OpenRoot(tmpDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for _, rel := range relPaths {
-		data, err := os.ReadFile(filepath.Join(tmpDir, filepath.FromSlash(rel)))
+		data, err := root.ReadFile(filepath.FromSlash(rel))
 		if err != nil {
 			return err
 		}

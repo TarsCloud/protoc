@@ -25,7 +25,6 @@ package rust
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -85,12 +84,11 @@ func NewCodeGenerator() compiler.CodeGenerator {
 // `<baseName>.rs` file so multi-namespace `.tars` files never overwrite one another.
 func (g *Generator) Generate(doc *ast.Document, baseName string) error {
 	code := g.GenerateCode(doc)
-
-	if err := os.MkdirAll(g.baseDir, 0755); err != nil {
+	ctx := compiler.NewGeneratorContext(false)
+	if err := ctx.WriteFile(baseName+".rs", []byte(code)); err != nil {
 		return err
 	}
-	filePath := filepath.Join(g.baseDir, baseName+".rs")
-	return os.WriteFile(filePath, []byte(code), 0644)
+	return ctx.FlushToDir(g.baseDir)
 }
 
 // GenerateCode renders the complete Rust source for `doc` as a string.

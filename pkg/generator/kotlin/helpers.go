@@ -283,8 +283,10 @@ func emitKDoc(sb *strings.Builder, indent string, node any, fallbackDoc string) 
 		if line == "" {
 			sb.WriteString(indent + " *\n")
 		} else {
-			// Escape accidental KDoc terminator inside user comment text
+			// Neutralize KDoc closing and nested block-comment openers without
+			// re-introducing either sequence across replacement boundaries.
 			safe := strings.ReplaceAll(line, "*/", "* /")
+			safe = strings.ReplaceAll(safe, "/*", "/ *")
 			sb.WriteString(indent + " * " + safe + "\n")
 		}
 	}
@@ -327,6 +329,7 @@ func readOptionalStringField(node any, fieldName string) string {
 
 func normalizeCommentLines(raw string) []string {
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\r", "\n")
 	raw = strings.TrimSpace(raw)
 	// Strip outer /* ... */ wrapper if preserved verbatim
 	if strings.HasPrefix(raw, "/**") && strings.HasSuffix(raw, "*/") && len(raw) >= 5 {

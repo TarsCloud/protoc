@@ -68,7 +68,7 @@ def negative(cwd, *, portable=False):
         execute([binary, "--cpp_out=gen", "Bad.tars"], cwd, error=r"Bad.tars:1:\d+:.*" + error)
     execute([binary, "--nope_out=gen", "Hello.tars"], cwd, error="tarsc-gen-nope")
     execute([binary, "--java-mode=wrong", "--java_out=gen", "Hello.tars"], cwd,
-            error="unsupported java mode")
+            error='unsupported java mode|invalid java option mode="wrong"')
     execute(["bash", DEMO / "run.sh", "go"], cwd, dict(os.environ, TARSGO_DIR=str(cwd / "absent")),
             error="Missing .*go.mod")
     free_ports([10000, 10001, 10002])

@@ -86,7 +86,7 @@ def catalog(cwd):
     shutil.copy(GUIDE / "UserService.tars", cwd)
     execute([binary, "--typescript_out=runtime=tars,client=true,long_type=string:types", "UserService.tars"], cwd)
     sources = "\n".join(p.read_text() for p in (cwd / "types").rglob("*.ts"))
-    for pattern in (r"id\s*:\s*string", r"getUser\(id: number", r"getUsers\(ids: Stream.List<number>"):
+    for pattern in (r"id\s*:\s*string", r"getUser\(id: string", r"getUsers\(ids: Stream.List<string>"):
         require(re.search(pattern, sources), "Unexpected TypeScript long mapping " + pattern)
     protocol = (DOCS / "base/tars-protocol.md").read_text()
     for field, error in (("byte payload[16]", None), ("vector<byte> payload", None),

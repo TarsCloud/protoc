@@ -81,7 +81,7 @@ assert.deepEqual([job.id, job.count, job.status, job.nextState, job.initial], [8
 const Job = require("./gen/BoundariesTars").Edge.Job;
 for (const [bytes, expected] of [[[0,7],20], [[0,7,0x1c],0], [[0,7,0x10,77],77]]) {
     const value = Job.create(new S.TarsInputStream(new S.BinBuffer(Buffer.from(bytes))));
-    assert.deepEqual([value.id, value.status, value.implicitState], [7, expected, 0]);
+    assert.deepEqual([value.id, value.status, value.implicitState], [7, expected, 10]);
 }
 const a = new Sample.Settings();
 assert.equal(Sample.BIG, "9007199254740993");

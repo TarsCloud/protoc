@@ -131,6 +131,7 @@ def compiler_path():
 
 # The default version string of a source build does not identify its feature set.
 RELEASES = {
+    "1.1.5": "6950e932e39ae0b3665175103379c3f22164e333",
     "1.1.1": "b17887df64cc099bf1d87799897a19c047545cf5",
     "1.1.0": "ef70e0959007e8a25d085f779890f00a8b4ceeba",
     "1.0.0": "11337a604b4c023a6ce4cc216a27c6db2e1504e4",
@@ -158,7 +159,7 @@ def baseline():
             pin = re.search(r"^git -C protoc checkout --detach ([0-9a-f]{40})$", guide.read_text(), re.M)
             if pin and f"({pin[1]})" in info:
                 selected = "1.1.2"
-    if selected in ("1.1.0", "1.1.1", "1.1.2"):
+    if selected in ("1.1.0", "1.1.1", "1.1.2", "1.1.5"):
         selected = "current"
     print(f"{info.strip()}\nsha256={digest} baseline={selected or 'unknown'}", flush=True)
     require(selected in (*RELEASES, "current", "1.1.0-dev"),

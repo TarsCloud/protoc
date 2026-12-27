@@ -8,8 +8,9 @@ SDK_REVISIONS = {
     "v1.1.0": "61b87e4b09a6cc628fbd81fb840540fcb019a48b",
     "v1.1.1": "efb794beada792f9aea64a80761229375a49ac97",
     "v1.1.2": "da24889383143358e2c061d8c78896dc8a8e4ef7",
+    "v1.1.5": "5f6acfccd53adf7e179be4d5e2e67da60b5ee9d7",
 }
-SCHEDULED_RELEASE = "v1.1.2"
+SCHEDULED_RELEASE = "v1.1.5"
 
 
 def resolve(env):

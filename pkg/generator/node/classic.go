@@ -16,9 +16,30 @@ import (
 //go:embed classic.ts.tmpl
 var runtimeTS string
 
+//go:embed object.ts.tmpl
+var objectTS string
+
+//go:embed helpers.ts.tmpl
+var helpersTS string
+
+//go:embed rpc.ts.tmpl
+var rpcTS string
+
+//go:embed long.ts.tmpl
+var exactLongTS string
+
+//go:embed raw.ts.tmpl
+var rawStringTS string
+
 type wire struct{ kind, proto, initial, ts, id string }
 
-func describe(t ast.Type, ns string) wire {
+type modelOptions struct {
+	longType string
+	binary   bool
+}
+
+func describe(t ast.Type, ns string) wire { return modelOptions{longType: "number"}.describe(t, ns) }
+func (o modelOptions) describe(t ast.Type, ns string) wire {
 	switch v := t.(type) {
 	case *ast.BuiltinType:
 		if v.Kind == ast.KindVoid {
@@ -35,6 +56,12 @@ func describe(t ast.Type, ns string) wire {
 			d, ts = "false", "boolean"
 		}
 		id := []string{"", "bool", "char", "short", "int32", "int64", "float", "double", "string"}[v.Kind]
+		if k == "Int64" && o.longType != "number" {
+			return wire{k, "exactLong", longLiteral("0", o.longType), o.longType, id}
+		}
+		if k == "String" && o.binary {
+			return wire{k, "rawString", `Buffer.alloc(0)`, "Buffer", id}
+		}
 		return wire{k, "S." + k, d, ts, id}
 	case *ast.CustomType:
 		if v.Namespace != "" {
@@ -42,20 +69,32 @@ func describe(t ast.Type, ns string) wire {
 		}
 		name := ns + "." + v.TypeName_
 		if v.ResolvedKind == ast.ResolvedEnum {
-			return wire{"Int32", "S.Int32", "0", name, "int32"}
+			initial := "0"
+			if v.ResolvedEnum != nil && len(v.ResolvedEnum.Members) > 0 && v.ResolvedEnum.Members[0].Value != 0 {
+				initial = name + "." + v.ResolvedEnum.Members[0].Name
+			}
+			return wire{"Int32", "S.Int32", initial, name, "int32"}
 		}
 		return wire{"Struct", name, name, name, name}
 	case *ast.VectorType:
-		x := describe(v.ElementType, ns)
+		x := o.describe(v.ElementType, ns)
 		if x.kind == "Int8" {
 			return wire{"Bytes", "S.BinBuffer", "S.BinBuffer", "Stream.BinBuffer", "list(char)"}
 		}
 		p := "S.List(" + x.proto + ")"
 		return wire{"List", p, p, "Stream.List<" + x.ts + ">", "list(" + x.id + ")"}
 	case *ast.MapType:
-		a, b := describe(v.KeyType, ns), describe(v.ValueType, ns)
+		a, b := o.describe(v.KeyType, ns), o.describe(v.ValueType, ns)
+		// Tars maps store string keys as property names even in binary mode.
+		if a.kind == "String" {
+			a = describe(v.KeyType, ns)
+		}
 		p := "S.Map(" + a.proto + "," + b.proto + ")"
-		return wire{"Map", p, p, "Stream.Map<" + a.ts + "," + b.ts + ">", "map(" + a.id + ", " + b.id + ")"}
+		tsMap := "Stream.Map"
+		if a.ts == "bigint" {
+			tsMap = "Stream.HeroMap"
+		}
+		return wire{"Map", p, p, tsMap + "<" + a.ts + "," + b.ts + ">", "map(" + a.id + ", " + b.id + ")"}
 	}
 	return wire{ts: "void"}
 }
@@ -68,12 +107,22 @@ func decimalLong(value string) string {
 	return value
 }
 
+func longLiteral(value, mode string) string {
+	if mode == "bigint" {
+		return "BigInt(" + strconv.Quote(decimalLong(value)) + ")"
+	}
+	return strconv.Quote(decimalLong(value))
+}
+
 func field(w wire, name string, tag int, required, out bool, def string) string {
 	if def != "" {
-		if w.kind == "Int64" && w.ts == "string" {
-			def = strconv.Quote(decimalLong(def))
+		if w.kind == "Int64" && w.ts != "number" {
+			def = longLiteral(def, w.ts)
 		} else if w.kind == "String" {
 			def = QuoteJSString(UnwrapQuotedString(def))
+			if w.ts == "Buffer" {
+				def = "Buffer.from(" + def + ")"
+			}
 		}
 		if w.kind == "Int32" && w.ts != "number" && !strings.ContainsAny(def[:1], "-0123456789") {
 			parts := strings.Split(def, "::")
@@ -81,10 +130,14 @@ func field(w wire, name string, tag int, required, out bool, def string) string 
 		}
 		w.initial = def
 	}
-	// Old tars2node uses true for an uninitialized bool. Receivers using
+	// The 20200627 tars2node uses true for an uninitialized bool. Receivers using
 	// the IDL zero value must still get that true on the wire.
 	extra := ""
-	if !required && w.kind == "Boolean" && def == "" && w.initial == "true" {
+	if w.ts == "Buffer" {
+		extra = "raw:true,"
+	}
+	// Send non-zero implicit enum defaults explicitly to zero-default peers.
+	if !required && def == "" && (w.kind == "Boolean" && w.initial == "true" || w.kind == "Int32" && w.ts != "number" && w.initial != "0") {
 		extra = "writeAlways:true,"
 	}
 	return fmt.Sprintf("{name:%q,tag:%d,required:%t,out:%t,kind:%q,id:%q,%stype:()=>%s}", name, tag, required, out, w.kind, w.id, extra, w.initial)
@@ -94,25 +147,75 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 	if err := req.ValidateFlatNames(); err != nil {
 		return err
 	}
-	if err := req.CheckFieldNames("Node.js/TypeScript", nil, "_classname", "_writeTo", "_equal", "_genKey", "toObject", "readFromObject", "toBinBuffer", "constructor", "__proto__"); err != nil {
+	minimal := req.BoolOption("r-minimal", false) || req.Options["r-reserved"] != ""
+	if minimal && req.File != nil {
+		file, err := minimalFile(req)
+		if err != nil {
+			return err
+		}
+		view := *req
+		view.File = file
+		req = &view
+	}
+	if (minimal || req.BoolOption("r", false)) && req.File != nil {
+		// Dependencies always export models, even when the root is a proxy or servant.
+		depReq := *req
+		depReq.Options = make(map[string]string)
+		for key, val := range req.Options {
+			if key != "client" && key != "server" && key != "r" && key != "optimize" {
+				depReq.Options[key] = val
+			}
+		}
+		for _, dep := range req.File.TransitiveDeps {
+			// Explicit model inputs own their output, including --optimize=s.
+			if dep.IsPrimary && len(req.PrimaryFiles) > 0 && !req.BoolOption("client", false) && !req.BoolOption("server", false) {
+				continue
+			}
+			depReq.File, depReq.Document, depReq.FileName = dep, dep.Document, dep.Name
+			depReq.BaseName = strings.TrimSuffix(filepath.Base(dep.Name), filepath.Ext(dep.Name))
+			if err := renderClassic(&depReq, ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return renderClassic(req, ctx)
+}
+
+func renderClassic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
+	web := req.BoolOption("web", false)
+	small := req.Options["optimize"] == "s"
+	reserved := []string{"constructor", "__proto__"}
+	if !web {
+		reserved = append(reserved, "_classname", "_writeTo", "_equal", "_genKey", "toObject", "readFromObject", "toBinBuffer")
+	} else if !req.BoolOption("ts", false) {
+		reserved = append(reserved, "toObject")
+	}
+	if err := req.CheckFieldNames("Node.js/TypeScript", nil, reserved...); err != nil {
 		return err
 	}
 	longType := req.Option("long_type", "number")
-	if longType != "number" && longType != "string" {
-		return i18n.Errorf("long_type must be number or string", "long_type 必须是 number 或 string")
+	if longType != "number" && longType != "string" && longType != "bigint" {
+		return i18n.Errorf("invalid long_type", "无效的 long_type")
 	}
+	o := modelOptions{longType, req.BoolOption("string-binary-encoding", false)}
 	client, server := req.BoolOption("client", false), req.BoolOption("server", false)
 	ts, dts := req.BoolOption("ts", false), req.BoolOption("dts", false)
-	if client && server || ts && dts {
+	if client && server || ts && dts || web && (client || server) {
 		return i18n.Errorf("conflicting tars2node output modes", "tars2node 输出模式冲突")
 	}
 	var resolved []*ast.Namespace
 	for _, ns := range req.Document.Namespaces {
+		if web && len(ns.Structs)+len(ns.Enums)+len(ns.Consts) == 0 {
+			continue
+		}
 		view, err := req.ResolvedNamespace(ns)
 		if err != nil {
 			return err
 		}
 		resolved = append(resolved, view)
+	}
+	if web && len(resolved) == 0 {
+		return nil
 	}
 	name := req.BaseName
 	if client {
@@ -130,32 +233,69 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 		var b strings.Builder
 		f := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 		typed := ts || decl
-		f("// Generated by tarsc for @tars/stream and @tars/rpc.\n")
-		if typed {
-			f("import * as Stream from %s;\n", stream)
-			if server {
-				f("import * as Rpc from %s;\n", rpc)
+		if web {
+			f("// Generated by tarsc for browsers.\n")
+		} else {
+			f("// Generated by tarsc.\n")
+			if typed {
+				f("import * as Stream from %s;\n", stream)
+				if server || client {
+					f("import * as Rpc from %s;\n", rpc)
+				}
 			}
-		}
-		if !decl {
-			f("'use strict';\n")
-			code := runtimeTS
-			if !ts {
-				code = strings.NewReplacer(": any", "", " as any", "").Replace(code)
+			if typed && client {
+				f(`export interface SharedFunctionInfo<Ret = any, Arg = any> extends Rpc.SharedFunctionInfo {
+    tarsEncoder(...args: any[]): Stream.BinBuffer;
+    tupEncoder(...args: any[]): Stream.UniAttribute;
+    tarsDecoder(data: Rpc.RpcResponse): Rpc.ProxyResponse<Ret, Arg>;
+    tupDecoder(data: Rpc.RpcResponse): Rpc.ProxyResponse<Ret, Arg>;
+    errorResponser(data: Rpc.RpcResponse): never;
+}
+`)
 			}
-			f("%s\n", strings.NewReplacer(`"@tars/stream"`, stream, `"@tars/rpc"`, rpc).Replace(code))
+			if !decl {
+				f("'use strict';\n")
+				helpers := helpersTS
+				if small {
+					helpers = ""
+				}
+				code := strings.Replace(runtimeTS, "HELPERS", helpers, 1)
+				if !small || client || server {
+					code += objectTS
+				}
+				if client || server {
+					code += rpcTS
+				}
+				if o.binary {
+					code += rawStringTS
+				}
+				if longType != "number" {
+					code += strings.ReplaceAll(exactLongTS, "LONG_CAST", map[string]string{"bigint": "BigInt", "string": "String"}[longType])
+				}
+				if !ts {
+					code = strings.NewReplacer(": any", "", " as any", "").Replace(code)
+				}
+				f("%s\n", strings.NewReplacer(`"@tars/stream"`, stream, `"@tars/rpc"`, rpc).Replace(code))
+			}
 		}
 		// Import each dependency from its own Tars file. Several files may
 		// extend the same module, e.g. QueryF and EndpointF both use tars.
 		seen := map[string]bool{}
-		for _, ns := range req.Document.Namespaces {
+		for _, ns := range resolved {
 			if !typed && !seen[ns.Name] {
 				f("const %s = exports.%s = {};\n", ns.Name, ns.Name)
 				seen[ns.Name] = true
 			}
 		}
 		if req.File != nil {
+			var used map[string]bool
+			if web {
+				used = webReferences(resolved)
+			}
 			for idx, dep := range req.File.TransitiveDeps {
+				if web && !usesWebModels(used, dep.Document) {
+					continue
+				}
 				stem := filepath.Base(dep.Name)
 				source := "./" + strings.TrimSuffix(stem, filepath.Ext(stem)) + "Tars"
 				if typed {
@@ -163,6 +303,9 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 				}
 				for _, ns := range dep.Document.Namespaces {
 					n := ns.Name
+					if web && len(ns.Structs)+len(ns.Enums)+len(ns.Consts) == 0 {
+						continue
+					}
 					if !typed {
 						if !seen[n] {
 							f("const %s = exports.%s = {};\n", n, n)
@@ -204,7 +347,11 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 			}
 			for _, e := range ns.Enums {
 				if typed {
-					f("export enum %s {", e.Name)
+					if decl && !req.BoolOption("enum-reverse-mappings", false) {
+						f("export const enum %s {", e.Name)
+					} else {
+						f("export enum %s {", e.Name)
+					}
 				} else {
 					f("%s.%s = {", n, e.Name)
 				}
@@ -216,7 +363,14 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 					f("%s%s%d,", m.Name, sep, m.Value)
 				}
 				f("}\n")
-				if !decl {
+				if !typed && req.BoolOption("enum-reverse-mappings", false) {
+					for _, m := range e.Members {
+						f("%s.%s[%d] = %q;\n", n, e.Name, m.Value, m.Name)
+					}
+				}
+				if ts && !web {
+					f("export namespace %s { export const _classname = %q; export const _write = S.Int32._write; export const _read = S.Int32._read; }\n", e.Name, n+"."+e.Name)
+				} else if !decl && !web {
 					f("Object.assign(%s.%s,{_classname:%q,_write:S.Int32._write,_read:S.Int32._read});\n", n, e.Name, n+"."+e.Name)
 				}
 			}
@@ -225,30 +379,33 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 				if c.Type.TypeName() == "string" {
 					value = QuoteJSString(UnwrapQuotedString(value))
 				}
-				w := describe(c.Type, n)
+				w := o.describe(c.Type, n)
+				if w.ts == "Buffer" {
+					value = "Buffer.from(" + value + ")"
+				}
 				if ct, ok := c.Type.(*ast.CustomType); ok && ct.ResolvedEnum != nil {
 					value = w.ts + "." + value
 				}
-				if w.kind == "Int64" && longType == "string" {
-					w.ts = "string"
-					value = strconv.Quote(decimalLong(value))
+				if w.kind == "Int64" && longType != "number" {
+					value = longLiteral(value, longType)
 				}
 				emit(c.Name, w.ts, value)
 			}
 			for _, s := range ns.Structs {
+				if web {
+					writeWebStruct(&b, n, s, longType, ts, decl, small)
+					continue
+				}
 				var fields, keys []string
-				if typed {
+				if typed && small {
+					f("export interface %s {\n", s.Name)
+				} else if typed {
 					f("export namespace %s { export type Object = Record<string,any>; }\n", s.Name)
 					f("export interface %s {toObject(): %s.Object; readFromObject(obj: object): this; toBinBuffer(): Stream.BinBuffer;\n", s.Name, s.Name)
 				}
 				for _, x := range s.Fields {
-					w := describe(x.Type, n)
-					// String mode keeps signed long fields exact, including their IDL defaults.
-					if w.kind == "Int64" && longType == "string" {
-						w.ts, w.initial = "string", `"0"`
-					}
-					// Legacy tarsparse seeds bool struct fields with true. Operation defaults remain false.
-					if w.kind == "Boolean" && !x.HasDefault && (x.IsRequired || req.Options["compat"] == "tars2node") {
+					w := o.describe(x.Type, n)
+					if w.kind == "Boolean" && !x.HasDefault && req.BoolOption("bool_default", x.IsRequired || req.Options["compat"] == "tars2node") {
 						w.initial = "true"
 					}
 					fields = append(fields, field(w, x.Name, x.Tag, x.IsRequired, false, x.DefaultValue))
@@ -266,7 +423,11 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 				if typed {
 					f("}\n")
 				}
-				emit(s.Name, fmt.Sprintf("{new(): %s; new: () => %s; create(input: any): %s}", s.Name, s.Name, s.Name), fmt.Sprintf("structure(%q,[%s],[%s])", n+"."+s.Name, strings.Join(fields, ","), strings.Join(keys, ",")))
+				signature := fmt.Sprintf("{new(): %s; new: () => %s; create(input: any): %s}", s.Name, s.Name, s.Name)
+				if small {
+					signature = fmt.Sprintf("{new(): %s; _readFrom(input: any): %s}", s.Name, s.Name)
+				}
+				emit(s.Name, signature, fmt.Sprintf("structure(%q,[%s],[%s])", n+"."+s.Name, strings.Join(fields, ","), strings.Join(keys, ",")))
 			}
 			if server || client {
 				for _, iface := range ns.Interfaces {
@@ -279,22 +440,22 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 						if client {
 							f("setTimeout(ms:number):void; getTimeout():number; setVersion(v:number):void; getVersion():number;\n")
 							f("setPushCallback(callback: ((data: Buffer, packet: unknown) => void) | null): void;\n")
-							f("setTypedPushCallback<T>(type: {create(input:any):T}, callback: (value:T) => void):void;\n")
+							f("setTypedPushCallback<T>(type: {create(input:any):T} | {_readFrom(input:any):T}, callback: (value:T) => void):void;\n")
 						} else {
 							f("initialize():void; onDispatch(current:any, name:string, buffer:Stream.BinBuffer):number;\n")
 						}
 					}
-					var ops, currents []string
+					var ops, currents, statics []string
 					ping := &ast.Operation{Name: "tars_ping", ReturnType: &ast.BuiltinType{Kind: ast.KindInt}}
 					for _, op := range append([]*ast.Operation{ping}, iface.Operations...) {
-						w := describe(op.ReturnType, n)
+						w := o.describe(op.ReturnType, n)
 						ret := "null"
 						if w.ts != "void" {
 							ret = field(w, "", 0, true, false, "")
 						}
 						var params, in, out []string
 						for i, p := range op.Params {
-							t := describe(p.Type, n)
+							t := o.describe(p.Type, n)
 							params = append(params, field(t, p.Name, i+1, true, p.IsOut, ""))
 							arg := p.Name + ": " + t.ts
 							if p.IsOut {
@@ -307,6 +468,7 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 						ops = append(ops, fmt.Sprintf("{name:%q,ret:%s,params:[%s]}", op.Name, ret, strings.Join(params, ",")))
 						if typed {
 							if client {
+								statics = append(statics, fmt.Sprintf("%s: SharedFunctionInfo<%s,{%s}>", op.Name, w.ts, strings.Join(out, ",")))
 								in = append(in, "options?: object")
 								f("%s(%s):Promise<{request:any,response:{costtime:number,return:%s,arguments:{%s}}}>;\n", op.Name, strings.Join(in, ","), w.ts, strings.Join(out, ","))
 							} else if op != ping {
@@ -325,7 +487,7 @@ func classic(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) erro
 					if len(currents) > 0 {
 						f("export namespace %s {\n%s\n}\n", id, strings.Join(currents, "\n"))
 					}
-					emit(id, "{new(): "+id+"; prototype: "+id+"}", helper+"(["+strings.Join(ops, ",\n")+"])")
+					emit(id, "{new(): "+id+"; prototype: "+id+"; "+strings.Join(statics, "; ")+"}", helper+"(["+strings.Join(ops, ",\n")+"])")
 				}
 			}
 			if typed {

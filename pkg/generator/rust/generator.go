@@ -35,9 +35,10 @@ import (
 
 // Generator generates Rust code from Tars IDL ASTs.
 type Generator struct {
-	baseDir string
-	deps    []*compiler.FileDescriptor
-	owners  map[string]string
+	baseDir   string
+	deps      []*compiler.FileDescriptor
+	owners    map[string]string
+	firstEnum bool
 	// Per-document symbol tables populated in Generate.
 	enums   map[string]*ast.Enum   // "Ns::Name" and "Name" -> *ast.Enum
 	structs map[string]*ast.Struct // "Ns::Name" and "Name" -> *ast.Struct
@@ -67,6 +68,7 @@ func NewCodeGenerator() compiler.CodeGenerator {
 				return err
 			}
 			g := NewGenerator("")
+			g.firstEnum = req.Options["enum_default"] == "first"
 			doc, err := req.ResolvedDocument(false)
 			if err != nil {
 				return err
@@ -350,7 +352,11 @@ func (g *Generator) generateEnum(e *ast.Enum) string {
 	sb.WriteString("        fn default() -> Self {\n")
 	// Missing fields without an IDL default use wire zero, even when
 	// the first declared value is nonzero or zero has no named member.
-	sb.WriteString("            Self(0)\n")
+	if g.firstEnum && len(e.Members) > 0 {
+		fmt.Fprintf(&sb, "            Self::%s\n", escapeRustIdent(e.Members[0].Name))
+	} else {
+		sb.WriteString("            Self(0)\n")
+	}
 	sb.WriteString("        }\n")
 	sb.WriteString("    }\n\n")
 

@@ -1,0 +1,11 @@
+module JsonTest {
+    struct Entry { 0 require long id; 1 optional string name = "unknown"; };
+    struct Request {
+        0 require Entry item;
+        1 optional vector<Entry> rows;
+        2 optional map<string,vector<long> > groups;
+        3 optional vector<byte> data;
+        4 optional bool enabled = true;
+    };
+    interface Echo { int echo(Request req, out string reply); vector<Entry> rows(Request req); };
+};

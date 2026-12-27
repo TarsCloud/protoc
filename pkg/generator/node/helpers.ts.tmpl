@@ -1,0 +1,21 @@
+        static create(is: any) { return Type._readFrom(is); }
+        static new() { return new Type(); }
+        _equal(other: any) {
+            if (!keys.length) throw Error("missing key declaration");
+            return keys.every((k: any) => (this as any)[k] === other[k]);
+        }
+        _genKey() { return JSON.stringify(keys.map((k: any) => (this as any)[k]), jsonValue); }
+        toObject() {
+            const obj: any = {};
+            for (const f of fields) obj[f.name] = plain((this as any)[f.name]);
+            return obj;
+        }
+        readFromObject(obj: any) {
+            assignJSON(this, fields, obj);
+            return this;
+        }
+        toBinBuffer() {
+            const os = new S.TarsOutputStream();
+            this._writeTo(os);
+            return os.getBinBuffer();
+        }

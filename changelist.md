@@ -2,7 +2,9 @@
 
 [中文详细记录](CHANGELOG.zh.md) · [English changelog](CHANGELOG.md)
 
-## 未发布
+## v1.1.5 (2026-12-27)
+
+- 修复多语言旧版 SDK 和生成接口兼容性，补充真实运行库编译与跨语言 RPC 测试。
 
 - 正式发布和手动重试 WinGet 时，先验证 Windows x64 和 ARM64 原生安装、运行和卸载。两项通过后，使用相同的清单提交微软审核。
 

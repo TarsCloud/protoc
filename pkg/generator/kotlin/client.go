@@ -59,18 +59,9 @@ func (g *Generator) renderPrxFile(ns *ast.Namespace, iface *ast.Interface) (stri
 			futureType = ktRet
 		}
 
-		syncCtxParam := "ctx"
-		if hasParamName(op.Params, "ctx", true) {
-			syncCtxParam = "_tars_ctx"
-		}
-		asyncCbParam := "callback"
-		if hasParamName(op.Params, "callback", false) {
-			asyncCbParam = "_tars_callback"
-		}
-		asyncCtxParam := "ctx"
-		if hasParamName(op.Params, "ctx", false) {
-			asyncCtxParam = "_tars_ctx"
-		}
+		syncCtxParam := extraParam(op, "ctx", true)
+		asyncCbParam := extraParam(op, "callback", false)
+		asyncCtxParam := extraParam(op, "ctx", false)
 
 		opIdent := ktIdent(op.Name)
 		cbRef := ktIdent(callbackClass)
@@ -131,10 +122,7 @@ func (g *Generator) renderPrxFile(ns *ast.Namespace, iface *ast.Interface) (stri
 
 func (g *Generator) emitCoroutineExtension(sb *strings.Builder, ns *ast.Namespace, prxClass string, op *ast.Operation, imp *importTracker) {
 	isVoid := g.isVoidType(op.ReturnType)
-	ctxParam := "ctx"
-	if hasParamName(op.Params, "ctx", true) {
-		ctxParam = "_tars_ctx"
-	}
+	ctxParam := extraParam(op, "ctx", true)
 
 	var paramDecls []string
 	var callArgs []string
@@ -231,6 +219,9 @@ func (g *Generator) renderPrxProxyFile(ns *ast.Namespace, iface *ast.Interface) 
 			futureType = ktRet
 		}
 
+		syncCtx := extraParam(op, "ctx", true)
+		asyncCtx := extraParam(op, "ctx", false)
+		asyncCb := extraParam(op, "callback", false)
 		syncParamDecls := g.proxyParamDecls(ns, op.Params, true, imp)
 		syncArgNames := g.proxyArgNames(op.Params, true)
 		asyncParamDecls := g.proxyParamDecls(ns, op.Params, false, imp)
@@ -248,14 +239,14 @@ func (g *Generator) renderPrxProxyFile(ns *ast.Namespace, iface *ast.Interface) 
 			opIdent, strings.Join(syncParamDecls, ", "), retSuffix))
 		delegateArgs := append(append([]string(nil), syncArgNames...), "null")
 		if isVoid {
-			body.WriteString(fmt.Sprintf("        %s(%s)\n", opIdent, strings.Join(delegateArgs, ", ")))
+			body.WriteString(fmt.Sprintf("        this.%s(%s)\n", opIdent, strings.Join(delegateArgs, ", ")))
 		} else {
-			body.WriteString(fmt.Sprintf("        return %s(%s)\n", opIdent, strings.Join(delegateArgs, ", ")))
+			body.WriteString(fmt.Sprintf("        return this.%s(%s)\n", opIdent, strings.Join(delegateArgs, ", ")))
 		}
 		body.WriteString("    }\n\n")
 
 		// 2. Sync with context
-		syncWithCtxDecls := append(append([]string(nil), syncParamDecls...), "_tars_ctx: Map<String, String>?")
+		syncWithCtxDecls := append(append([]string(nil), syncParamDecls...), syncCtx+": Map<String, String>?")
 		body.WriteString(fmt.Sprintf("    override fun %s(%s)%s {\n",
 			opIdent, strings.Join(syncWithCtxDecls, ", "), retSuffix))
 		writerExpr := g.emitProxyWriter(&body, op, true, "        ", imp)
@@ -271,16 +262,16 @@ func (g *Generator) renderPrxProxyFile(ns *ast.Namespace, iface *ast.Interface) 
 		body.WriteString("    }\n\n")
 
 		// 3. Async without context
-		asyncDeclsNoCtx := append([]string{fmt.Sprintf("_tars_cb: %s?", cbRef)}, asyncParamDecls...)
+		asyncDeclsNoCtx := append([]string{fmt.Sprintf("%s: %s?", asyncCb, cbRef)}, asyncParamDecls...)
 		body.WriteString(fmt.Sprintf("    override fun async_%s(%s) {\n",
 			op.Name, strings.Join(asyncDeclsNoCtx, ", ")))
-		asyncDelegateArgs := append([]string{"_tars_cb"}, asyncArgNames...)
+		asyncDelegateArgs := append([]string{asyncCb}, asyncArgNames...)
 		asyncDelegateArgs = append(asyncDelegateArgs, "null")
-		body.WriteString(fmt.Sprintf("        async_%s(%s)\n", op.Name, strings.Join(asyncDelegateArgs, ", ")))
+		body.WriteString(fmt.Sprintf("        this.async_%s(%s)\n", op.Name, strings.Join(asyncDelegateArgs, ", ")))
 		body.WriteString("    }\n\n")
 
 		// 4. Async with context
-		asyncDeclsWithCtx := append(append([]string(nil), asyncDeclsNoCtx...), "_tars_ctx: Map<String, String>?")
+		asyncDeclsWithCtx := append(append([]string(nil), asyncDeclsNoCtx...), asyncCtx+": Map<String, String>?")
 		body.WriteString(fmt.Sprintf("    override fun async_%s(%s) {\n",
 			op.Name, strings.Join(asyncDeclsWithCtx, ", ")))
 		asyncWriterExpr := g.emitProxyWriter(&body, op, false, "        ", imp)
@@ -288,7 +279,7 @@ func (g *Generator) renderPrxProxyFile(ns *ast.Namespace, iface *ast.Interface) 
 		if isVoid && !opHasOutParams(op) {
 			streamParam = "_"
 		}
-		body.WriteString(fmt.Sprintf("        val _tars_onSuccess: Consumer<TarsInputStream>? = if (_tars_cb == null) null else Consumer { %s ->\n", streamParam))
+		body.WriteString(fmt.Sprintf("        val _tars_onSuccess: Consumer<TarsInputStream>? = if (%s == null) null else Consumer { %s ->\n", asyncCb, streamParam))
 		var cbCallArgs []string
 		if !isVoid {
 			retCache := fmt.Sprintf("_tars_cache_%d_r", opIdx)
@@ -307,16 +298,16 @@ func (g *Generator) renderPrxProxyFile(ns *ast.Namespace, iface *ast.Interface) 
 				cbCallArgs = append(cbCallArgs, outVar)
 			}
 		}
-		body.WriteString(fmt.Sprintf("            _tars_cb.callback_%s(%s)\n", op.Name, strings.Join(cbCallArgs, ", ")))
+		body.WriteString(fmt.Sprintf("            %s.callback_%s(%s)\n", asyncCb, op.Name, strings.Join(cbCallArgs, ", ")))
 		body.WriteString("        }\n")
-		body.WriteString(fmt.Sprintf("        this.invoker.invokeAsync(%s, %s, _tars_cb, _tars_onSuccess, %s)\n",
-			quoteKotlinString(op.Name), asyncWriterExpr, asyncCtxExpr))
+		body.WriteString(fmt.Sprintf("        this.invoker.invokeAsync(%s, %s, %s, _tars_onSuccess, %s)\n",
+			quoteKotlinString(op.Name), asyncWriterExpr, asyncCb, asyncCtxExpr))
 		body.WriteString("    }\n\n")
 
 		// 5. Promise without context
 		body.WriteString(fmt.Sprintf("    override fun promise_%s(%s): CompletableFuture<%s> {\n",
 			op.Name, strings.Join(syncParamDecls, ", "), futureType))
-		body.WriteString(fmt.Sprintf("        return promise_%s(%s)\n", op.Name, strings.Join(delegateArgs, ", ")))
+		body.WriteString(fmt.Sprintf("        return this.promise_%s(%s)\n", op.Name, strings.Join(delegateArgs, ", ")))
 		body.WriteString("    }\n\n")
 
 		// 6. Promise with context
@@ -426,13 +417,22 @@ func (g *Generator) callbackOutParams(ns *ast.Namespace, op *ast.Operation, imp 
 	return strings.Join(parts, ", ")
 }
 
+// Keep public parameter names identical across the interface and concrete
+// proxy. Context and callback names must also avoid collisions with IDL names.
+func extraParam(op *ast.Operation, name string, includeOut bool) string {
+	for hasParamName(op.Params, name, includeOut) {
+		name = "_tars_" + name
+	}
+	return name
+}
+
 func (g *Generator) proxyParamDecls(ns *ast.Namespace, params []*ast.ParamDecl, includeOut bool, imp *importTracker) []string {
 	var decls []string
-	for pIdx, p := range params {
+	for _, p := range params {
 		if !includeOut && p.IsOut {
 			continue
 		}
-		varName := fmt.Sprintf("_tars_p%d", pIdx+1)
+		varName := ktIdent(p.Name)
 		ktType := g.toKotlinType(ns, p.Type, imp)
 		if p.IsOut {
 			imp.addRuntime("com.qq.tars.common.support.Holder")
@@ -446,30 +446,28 @@ func (g *Generator) proxyParamDecls(ns *ast.Namespace, params []*ast.ParamDecl, 
 
 func (g *Generator) proxyArgNames(params []*ast.ParamDecl, includeOut bool) []string {
 	var names []string
-	for pIdx, p := range params {
+	for _, p := range params {
 		if !includeOut && p.IsOut {
 			continue
 		}
-		names = append(names, fmt.Sprintf("_tars_p%d", pIdx+1))
+		names = append(names, ktIdent(p.Name))
 	}
 	return names
 }
 
 func (g *Generator) proxyCtxExpr(op *ast.Operation, includeOut bool) string {
-	for pIdx, p := range op.Params {
-		if !p.IsRouteKey {
+	ctx := extraParam(op, "ctx", includeOut)
+	for _, p := range op.Params {
+		if !p.IsRouteKey || (p.IsOut && !includeOut) {
 			continue
 		}
+		key := ktIdent(p.Name)
 		if p.IsOut {
-			if !includeOut {
-				continue
-			}
-			v := fmt.Sprintf("_tars_p%d", pIdx+1)
-			return fmt.Sprintf("withRouteKey(_tars_ctx, (%s as Holder<*>).value)", v)
+			key = fmt.Sprintf("(%s as Holder<*>).value", key)
 		}
-		return fmt.Sprintf("withRouteKey(_tars_ctx, _tars_p%d)", pIdx+1)
+		return fmt.Sprintf("withRouteKey(%s, %s)", ctx, key)
 	}
-	return "_tars_ctx"
+	return ctx
 }
 
 func (g *Generator) emitProxyWriter(sb *strings.Builder, op *ast.Operation, includeOut bool, indent string, imp *importTracker) string {
@@ -491,7 +489,7 @@ func (g *Generator) emitProxyWriter(sb *strings.Builder, op *ast.Operation, incl
 			continue
 		}
 		tag := pIdx + 1
-		varName := fmt.Sprintf("_tars_p%d", tag)
+		varName := ktIdent(p.Name)
 		if p.IsOut {
 			sb.WriteString(fmt.Sprintf("%s    (%s as Holder<*>).value?.let { _tars_os.write(it, %d) }\n", indent, varName, tag))
 		} else {
@@ -522,7 +520,7 @@ func (g *Generator) emitProxyReader(sb *strings.Builder, ns *ast.Namespace, op *
 			continue
 		}
 		tag := pIdx + 1
-		varName := fmt.Sprintf("_tars_p%d", tag)
+		varName := ktIdent(p.Name)
 		paramCache := fmt.Sprintf("_tars_cache_%d_p%d", opIdx, tag)
 		sb.WriteString(fmt.Sprintf("%s    %s.value = %s\n",
 			indent, varName, g.genStreamReadExpr("_tars_is", ns, p.Type, paramCache, tag, false, imp)))

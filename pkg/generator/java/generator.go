@@ -45,6 +45,7 @@ type Generator struct {
 	packagePrefix   string
 	packageOverride string
 	mode            string
+	writeDefaults   bool
 	enums           map[string]bool
 	enumByMember    map[string]string // member name -> "Ns::EnumName"
 	enumPkgByName   map[string]string // "EnumName" or "Ns::EnumName" -> package name
@@ -102,7 +103,7 @@ func (g *Generator) SetMode(mode string) error {
 }
 
 // NewCodeGenerator returns a compiler.CodeGenerator for Java (TarsJava 2.0).
-// Supports options: package_prefix, package, mode (all|servant|client), servant (true|false).
+// Supports options: package_prefix, package, mode (all|servant|client), servant (true|false), check-default (true|false).
 func NewCodeGenerator() compiler.CodeGenerator {
 	return &compiler.FuncGenerator{
 		LangName:        "java",
@@ -111,6 +112,7 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		Features:        compiler.FeatureDescriptorPool,
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
 			g := NewGenerator("")
+			g.writeDefaults = !req.BoolOption("check-default", true)
 			if prefix := req.Option("package_prefix", ""); prefix != "" {
 				g.SetPackagePrefix(prefix)
 			}
@@ -552,9 +554,9 @@ func (g *Generator) generateStructFile(ns *ast.Namespace, s *ast.Struct) error {
 				sb.WriteString("            }\n")
 				sb.WriteString("        }\n")
 			}
-		} else if !f.IsRequired {
+		} else if !f.IsRequired && (!g.writeDefaults || g.typeCanBeNull(f.Type)) {
 			condition := "null != this." + f.Name
-			if g.isStringType(f.Type) {
+			if !g.writeDefaults && g.isStringType(f.Type) {
 				condition += fmt.Sprintf(" && !this.%s.equals(%s)", f.Name, g.getJavaDefault(ns, f))
 			} else if !g.typeCanBeNull(f.Type) {
 				condition = fmt.Sprintf("this.%s != %s", f.Name, g.getJavaDefault(ns, f))

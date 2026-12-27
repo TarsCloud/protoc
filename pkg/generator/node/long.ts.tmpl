@@ -1,0 +1,11 @@
+
+// The stream returns numbers for compressed integers. Keep conversion on the
+// prototype so a decoded nested container can be written again without loss.
+const exactLong = {
+    _fromJSON(value: any) { return LONG_CAST(checkedLong(value)); },
+    _classname: S.Int64._classname,
+    _read(input: any, tag: any) { return LONG_CAST(input.readInt64(tag, true, "0", true)); },
+    _write(output: any, tag: any, value: any) {
+        output.writeInt64(tag, checkedLong(value).toString(), true);
+    }
+};

@@ -41,7 +41,7 @@ func TestRepeatedModules(t *testing.T) {
 module Trade { struct Buyer { 0 require string name; }; };
 module Shop { struct Store { 0 require string title; }; };
 module Trade { struct Sale { 0 require Buyer owner; }; };`})
-	req.Options = map[string]string{"models_only": "true"}
+
 	for _, tc := range []struct {
 		backend           compiler.CodeGenerator
 		path, first, last string
@@ -53,6 +53,10 @@ module Trade { struct Sale { 0 require Buyer owner; }; };`})
 		{objc.NewCodeGenerator(), "TradeSplit.h", "@interface TradeBuyer", "@interface TradeSale"},
 		{rust.NewCodeGenerator(), "Split.rs", "struct Buyer", "struct Sale"},
 	} {
+		req.Options = nil
+		if tc.backend.Name() == "swift" || tc.backend.Name() == "objc" {
+			req.Options = map[string]string{"models_only": "true"}
+		}
 		code := string(render(t, tc.backend, req)[tc.path])
 		for _, want := range []string{tc.first, tc.last} {
 			if strings.Count(code, want) != 1 {

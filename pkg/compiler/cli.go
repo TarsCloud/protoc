@@ -228,6 +228,19 @@ func (cli *CommandLineInterface) Run(args []string) int {
 		return 1
 	}
 
+	for lang := range opts.langOpts {
+		selected := false
+		for _, out := range opts.outputs {
+			if out.lang == lang {
+				selected = true
+				break
+			}
+		}
+		if !selected {
+			c.printError("%v", c.lang.Error(i18n.Errorf("--%s_opt requires a matching output", "--%s_opt 需要指定对应的输出", lang)))
+			return 1
+		}
+	}
 	// Validate each requested output language resolves either to a built-in generator or a plugin.
 	resolvedPluginPaths := make(map[string]string)
 	for _, out := range opts.outputs {
@@ -258,7 +271,37 @@ func (cli *CommandLineInterface) Run(args []string) int {
 	if len(opts.descriptorSetIn) > 0 {
 		pool, primaryFiles, loadErr = c.loadFromDescriptorSets(opts.descriptorSetIn, opts.inputFiles, sink)
 	} else {
-		pool, primaryFiles, loadErr = c.loadFromSourceFiles(opts.inputFiles, opts.includePaths, sink)
+		// All outputs share one descriptor pool. Different legacy lookup
+		// orders could otherwise silently select the wrong IDL.
+		var localDir string
+		var priority bool
+		for i, out := range opts.outputs {
+			r := GenerateRequest{Options: ParseGeneratorOptions(c.combinedParam(out.lang, out.opts, opts.langOpts))}
+			dir := ""
+			first := out.lang == "cpp" && r.BoolOption("currentPriority", false)
+			if first {
+				dir = "."
+			}
+			if (out.lang == "node" || out.lang == "typescript") && r.BoolOption("relative", false) {
+				dir = r.Option("base", ".")
+			}
+			if i > 0 && (dir != localDir || first != priority) {
+				c.printError("%s", c.lang.Text("Conflicting include lookup modes", "各输出的 IDL 搜索顺序冲突"))
+				return 1
+			}
+			localDir, priority = dir, first
+		}
+		if localDir != "" {
+			for i, file := range opts.inputFiles {
+				name := filepath.Join(localDir, filepath.Base(file))
+				if _, err := os.Stat(file); priority || os.IsNotExist(err) {
+					if st, e := os.Stat(name); e == nil && !st.IsDir() {
+						opts.inputFiles[i] = name
+					}
+				}
+			}
+		}
+		pool, primaryFiles, loadErr = c.loadFromSourceFiles(opts.inputFiles, opts.includePaths, sink, localDir, priority)
 	}
 
 	// Print warnings to stderr.
@@ -323,6 +366,15 @@ func (cli *CommandLineInterface) Run(args []string) int {
 		parsedOpts := ParseGeneratorOptions(rawParam)
 
 		if gen, ok := c.genByName[out.lang]; ok {
+			if rawParam != "" {
+				for _, part := range strings.Split(rawParam, ",") {
+					key, _, _ := strings.Cut(part, "=")
+					if strings.TrimSpace(key) == "" {
+						c.printError(c.lang.Text("Empty option name for %s", "%s 的选项名称为空"), out.lang)
+						return 1
+					}
+				}
+			}
 			beforeCount := ctx.FileCount()
 			for _, fd := range primaryFiles {
 				baseName := strings.TrimSuffix(filepath.Base(fd.Name), filepath.Ext(fd.Name))
@@ -468,12 +520,14 @@ func (c *CommandLineInterface) loadFromSourceFiles(
 	inputFiles []string,
 	rawIncludes []string,
 	collector parser.ErrorCollector,
+	localDir string, priority bool,
 ) (*DescriptorPool, []*FileDescriptor, error) {
 	tree, err := InputTree(inputFiles, rawIncludes, collector)
 	if err != nil {
 		return nil, nil, err
 	}
 	im := NewImporter(tree, collector)
+	im.localDir, im.priority = localDir, priority
 	return im.Import(inputFiles...)
 }
 
@@ -630,6 +684,7 @@ func (c *CommandLineInterface) parseArgs(args []string) (*parsedCLIOptions, erro
 		return args[i+1], i + 1, nil
 	}
 
+	web := false
 	stopFlags := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -756,6 +811,11 @@ func (c *CommandLineInterface) parseArgs(args []string) (*parsedCLIOptions, erro
 			opts.showLangs = true
 		case "verbose":
 			opts.verbose = true
+		case "web":
+			if hasEq {
+				return nil, i18n.Errorf("--web takes no value", "--web 不接受参数值")
+			}
+			web = true
 		case "no-color":
 			opts.noColor = true
 		case "include_imports":
@@ -873,6 +933,9 @@ func (c *CommandLineInterface) parseArgs(args []string) (*parsedCLIOptions, erro
 					return nil, err
 				}
 				lang := c.canonicalLang(rawLang)
+				if strings.TrimSpace(v) == "" {
+					return nil, i18n.Errorf("empty --%s", "空的 --%s", name)
+				}
 				opts.langOpts[lang] = append(opts.langOpts[lang], v)
 				continue
 			}
@@ -880,6 +943,18 @@ func (c *CommandLineInterface) parseArgs(args []string) (*parsedCLIOptions, erro
 		}
 	}
 
+	if web {
+		matched := false
+		for _, out := range opts.outputs {
+			if out.lang == "typescript" || out.lang == "node" {
+				opts.langOpts[out.lang] = append(opts.langOpts[out.lang], "web=true")
+				matched = true
+			}
+		}
+		if !matched {
+			return nil, i18n.Errorf("--web requires TypeScript or Node.js output", "--web 需要指定 TypeScript 或 Node.js 输出")
+		}
+	}
 	return opts, nil
 }
 
@@ -1245,7 +1320,11 @@ func (c *CommandLineInterface) printUsage() {
 	option := func(flag, en, zh string) { fmt.Fprintf(w, "  %-37s%s\n", flag, c.lang.Text(en, zh)) }
 	option("--lang=<en|zh>", "Set the interface language (overrides TARSC_LANG)", "指定界面语言，优先于 TARSC_LANG")
 	option("--compat=<tool>", "Select a legacy tool as the first argument (subset of options)", "首参数指定旧工具名，仅支持部分选项")
+	option("--compat=tars2php --tup", "Generate TUP codecs for tars.php", "为 tars.php 生成 TUP 编解码代码")
+	option("--legacy-sdk", "Original Android Agent, C#, Python or PHP SDK layout in --compat mode", "在 --compat 模式使用原 Android Agent、C#、Python 或 PHP SDK 布局")
+	option("--compat=tars2cs --runtime=tup", "Generate C# codecs for Tup.Tars (default for tars2cs)", "为 Tup.Tars 生成 C# 编解码代码（tars2cs 默认）")
 	option("--<lang>_out=[opts:]<dir|.zip|.jar>", "Generate code in a directory, ZIP or JAR", "protoc 风格输出指定语言代码到目录或 zip/jar 归档")
+	option("--web", "Generate browser models for TypeScript or Node.js without Tars runtime dependencies", "为 TypeScript 或 Node.js 生成不依赖 Tars 运行库的浏览器模型")
 	option("--<lang>_opt=<k=v,...>", "Add language options (repeatable)", "为指定语言追加选项 (可多次使用)")
 	option("-o <lang>[:opts]:<dir>", "Specify the output language and directory (repeatable)", "经典风格指定输出语言和目录 (可多次使用)")
 	option("--out=<lang>[:opts]:<dir>", "Same as -o", "同 -o")
@@ -1260,6 +1339,7 @@ func (c *CommandLineInterface) printUsage() {
 	option("--fatal_warnings", "Treat warnings as errors", "将警告视为错误")
 	option("--print_free_tags", "Print unused field tag ranges for each struct", "打印所有 struct 未使用的字段 tag 范围")
 	option("--unsafe_allow_out_dir_escape", "Allow paths outside the output directory (including '..' and absolute paths)", "允许生成路径超出输出目录 (默认拒绝 '..' 和绝对路径)")
+	option("--java_opt=check-default=false", "Write optional Java scalars, enums and strings even at their defaults", "显式写入等于默认值的 Java 可选标量、枚举和字符串")
 	option("--java-package-prefix=<p>", "Java package prefix (--java_opt=package_prefix=<p>)", "Java 包名前缀 (映射为 --java_opt=package_prefix=<p>)")
 	option("--java-package=<pkg>", "Override the Java package name", "Java 精确包名覆盖 (映射为 --java_opt=package=<pkg>)")
 	option("--java-mode=<mode>", "Java mode: all | servant | client", "Java 模式: all | servant | client")

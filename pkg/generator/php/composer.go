@@ -129,21 +129,7 @@ func (b binding) structure(s *ast.Struct) []byte {
 		t := b.describe(x.Type)
 		def := ""
 		if x.HasDefault {
-			val := x.DefaultValue
-			if t.kind == "string" {
-				if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
-					val = val[1 : len(val)-1]
-				}
-				val = "'" + strings.NewReplacer("\\", "\\\\", "'", "\\'").Replace(val) + "'"
-			}
-			if v, ok := x.Type.(*ast.CustomType); ok && v.ResolvedKind == ast.ResolvedEnum && val != "" && !strings.ContainsAny(val[:1], "-0123456789") {
-				tokens := strings.Split(val, "::")
-				val = v.TypeName_ + "::" + tokens[len(tokens)-1]
-				if b.standalone && v.Namespace != "" {
-					val = "\\" + v.Namespace + "\\" + val
-				}
-			}
-			def = " = " + val
+			def = " = " + b.fieldDefault(x)
 		}
 		// The extension uses this schema value on both write and read. Keep
 		// older bindings (without metadata) on their existing behavior.
@@ -209,6 +195,16 @@ func (b binding) service(i *ast.Interface) []byte {
     public $_contexts = array(), $_statuses = array();
 
     public function __construct(CommunicatorConfig $config) {
+        // Older phptars builds silently decode compact negative integers as unsigned bytes.
+        static $checked = false;
+        if (!$checked && extension_loaded('phptars')) {
+            $probe = -99;
+            $wire = \TUPAPI::putInt32(1, $probe, 1);
+            if (\TUPAPI::getInt32(1, $wire, true, 1) !== -99) {
+                throw new \RuntimeException('Unsafe phptars integer decoding. Upgrade phptars or rebuild with -fsigned-char.');
+            }
+            $checked = true;
+        }
 `, name, b.servant)
 		if b.standalone {
 			f("        $this->_servantName = $config->getServantName();\n")
@@ -312,6 +308,21 @@ func (b binding) service(i *ast.Interface) []byte {
 			} else if t.complex() {
 				extra = t.expr + ", "
 			}
+			if t.method == "String" {
+				// Old tars-client compares strings to zero. Only recover a
+				// present, valid string, never a missing field or decode error.
+				f(`        try {
+            %s = TUPAPIWrapper::getString('%s', %d, $__buf, $this->_iVersion);
+        } catch (\Exception $__error) {
+            $__text = \TUPAPI::getString($this->_iVersion === 1 ? %d : '%s', $__buf, true, $this->_iVersion);
+            if (!is_string($__text) || ($__text !== '' && !(is_numeric($__text) && $__text < 0))) {
+                throw $__error;
+            }
+            %s = $__text;
+        }
+`, dst, name, tag, tag, name, dst)
+				return
+			}
 			f("        %sTUPAPIWrapper::get%s('%s', %d, %s$__buf, $this->_iVersion);\n", assign, t.method, name, tag, extra)
 		}
 		for idx, p := range op.Params {
@@ -327,4 +338,27 @@ func (b binding) service(i *ast.Interface) []byte {
 	}
 	f("}\n")
 	return []byte(code.String())
+}
+
+func (b binding) fieldDefault(x *ast.Field) string {
+	t := b.describe(x.Type)
+
+	if x.HasDefault {
+		val := x.DefaultValue
+		if t.kind == "string" {
+			if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+				val = val[1 : len(val)-1]
+			}
+			val = "'" + strings.NewReplacer("\\", "\\\\", "'", "\\'").Replace(val) + "'"
+		}
+		if v, ok := x.Type.(*ast.CustomType); ok && v.ResolvedKind == ast.ResolvedEnum && val != "" && !strings.ContainsAny(val[:1], "-0123456789") {
+			tokens := strings.Split(val, "::")
+			val = v.TypeName_ + "::" + tokens[len(tokens)-1]
+			if b.standalone && v.Namespace != "" {
+				val = "\\" + v.Namespace + "\\" + val
+			}
+		}
+		return val
+	}
+	return ""
 }

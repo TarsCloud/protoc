@@ -1,0 +1,68 @@
+function jsonValue(key: any, value: any) {
+    return typeof value === "bigint" ? value.toString() : value;
+}
+
+function plain(value: any): any {
+    if (value && value._proto && Array.isArray(value.value)) return value.value.map(plain);
+    if (value && value._vproto && value.value) {
+        const obj: any = {};
+        for (const key of Object.keys(value.value)) {
+            Object.defineProperty(obj, key, {value: plain(value.value[key]), enumerable: true, writable: true, configurable: true});
+        }
+        return obj;
+    }
+    if (value && value.toObject) return value.toObject();
+    // Size-optimized classes omit the public object helpers.
+    if (value && value.constructor && value.constructor._fields) {
+        const obj: any = {};
+        for (const f of value.constructor._fields) obj[f.name] = plain(value[f.name]);
+        return obj;
+    }
+    return value;
+}
+
+function assignJSON(target: any, fields: any, obj: any) {
+    for (const f of fields) {
+        if (Object.prototype.hasOwnProperty.call(obj, f.name)) target[f.name] = jsonArgument(f, obj[f.name]);
+    }
+}
+
+// Container elements carry stream prototypes, while top-level fields have
+// descriptors. Rebuild both so handlers receive the same types as binary RPC.
+function jsonElement(proto: any, value: any): any {
+    if (proto._fromJSON) return proto._fromJSON(value);
+    if (proto === S.BinBuffer) return new S.BinBuffer(Buffer.from(value));
+    if (proto._fields) {
+        const model = new proto();
+        assignJSON(model, proto._fields, value);
+        return model;
+    }
+    if (proto._proto) {
+        const list = proto.new();
+        for (const item of value) list.push(jsonElement(proto._proto, item));
+        return list;
+    }
+    if (proto._vproto) {
+        const map = proto.new();
+        for (const key of Object.keys(value)) map.insert(key, jsonElement(proto._vproto, value[key]));
+        return map;
+    }
+    if (proto.new) {
+        const model = proto.new();
+        model.readFromObject(value);
+        return model;
+    }
+    return value;
+}
+
+function jsonArgument(f: any, value: any): any {
+    if (value === undefined || value === null) return initial(f);
+    if (f.raw) return Buffer.from(value);
+    const proto = f.type();
+    if (f.kind === "Int64" && typeof proto !== "number") {
+        const integer = checkedLong(value);
+        return typeof proto === "string" ? integer.toString() : integer;
+    }
+    if (["Struct", "Bytes", "List", "Map"].includes(f.kind)) return jsonElement(proto, value);
+    return value;
+}

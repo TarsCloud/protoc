@@ -1,0 +1,7 @@
+
+const rawString = {
+    _fromJSON(value: any) { return Buffer.from(value); },
+    _classname: S.String._classname,
+    _read(input: any, tag: any) { return input.readString(tag, true, Buffer.alloc(0), true); },
+    _write(output: any, tag: any, value: any) { output.writeString(tag, value, true); }
+};

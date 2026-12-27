@@ -13,7 +13,7 @@ from test_go_python import port, root, run, server
 languages = ("rust", "java", "cpp")
 
 
-def check(work, lang, candidate):
+def check(work, lang, candidate, protocols=False):
     endpoint = port()
     if lang in reference.SOURCES:
         legacy = reference.build(root, work, lang)
@@ -45,12 +45,17 @@ def check(work, lang, candidate):
         with server(dirs[service], endpoint, "bash", "run_server.sh", *addr):
             result = run(dirs[client], "bash", "run_client.sh", *addr, stdout=subprocess.PIPE)
             assert lang.upper() + "_CLIENT_OK" in result.stdout, result.stdout
+            if protocols:
+                probe = root / "protoc/test/interop/extended/protocols.py"
+                run(dirs[client], os.getenv("TARSPYTHON_BIN", "python3"), probe, lang, *addr)
         print(lang, client, "client ->", service, "server passed", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--language", choices=languages, action="append")
+    parser.add_argument("--protocols", action="store_true",
+                        help="also probe TUP and JSON on both generations with updated runtimes")
     args = parser.parse_args()
     tool = Path(os.environ["TARSC_EXECUTABLE"]).resolve(strict=True)
     if os.getenv("TARSC_BIN") and not tool.samefile(os.environ["TARSC_BIN"]):
@@ -61,4 +66,4 @@ if __name__ == "__main__":
     print("Candidate SHA256", sha(tool), flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         for language in dict.fromkeys(args.language or languages):
-            check(Path(tmp), language, tool)
+            check(Path(tmp), language, tool, args.protocols)

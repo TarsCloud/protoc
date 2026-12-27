@@ -323,6 +323,8 @@ func ReadDescriptorSetFile(filePath string) (*FileDescriptorSet, error) {
 // transitive #include graph from a SourceTree in strict topological order, detects cycles,
 // populates IncludedNamespaces, and runs semantic linking + validation into a DescriptorPool.
 type Importer struct {
+	localDir  string
+	priority  bool
 	tree      parser.SourceTree
 	collector parser.ErrorCollector
 	ownColl   *parser.ListErrorCollector
@@ -684,6 +686,26 @@ func (p *DescriptorPool) registerFile(fd *FileDescriptor, key string) {
 func (im *Importer) OpenSource(reqPath, parentDir string) (content []byte, resolvedPath, virtualName string, err error) {
 	if !parser.ValidSourcePath(reqPath) || !parser.ValidSourcePath(parentDir) {
 		return nil, "", "", i18n.Errorf("invalid source path %q", "无效的源文件路径 %q", reqPath)
+	}
+	if im.localDir != "" && parentDir != "" {
+		full := reqPath
+		if !filepath.IsAbs(full) {
+			full = filepath.Join(im.localDir, reqPath)
+		}
+		short := filepath.Join(im.localDir, filepath.Base(reqPath))
+		if im.priority {
+			full, short = short, full
+		}
+		for _, candidate := range []string{full, short} {
+			if st, e := os.Stat(candidate); e == nil && !st.IsDir() {
+				abs, e := filepath.Abs(candidate)
+				if e != nil {
+					return nil, "", "", e
+				}
+				data, e := os.ReadFile(abs)
+				return data, abs, im.virtualNameFor(candidate, abs), e
+			}
+		}
 	}
 	// An explicit disk input must not be shadowed by an include mapping.
 	if _, disk := im.tree.(*parser.DiskSourceTree); disk && parentDir == "" {

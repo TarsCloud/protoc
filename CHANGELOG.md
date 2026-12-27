@@ -2,6 +2,11 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
+## 1.1.5 (2026-12-27)
+
+- Restore legacy generator options, SDK layouts and caller APIs, including TypeScript web models and Kotlin named arguments.
+- Preserve WUP aliases for TUP and test exact 64-bit integers, real SDK builds, cross-language RPC and candidate installation.
+
 ## 1.1.3 (2026-12-24)
 
 - Fixed semantic validation and code generation for enum members used as defaults on integer fields.

@@ -193,7 +193,7 @@ func buildNode(tmp, lang string) ([]string, error) {
 	if err := os.Symlink(modules, filepath.Join(dir, "node_modules")); err != nil {
 		return nil, err
 	}
-	if _, err := command(dir, 10*time.Second, "node", "-e", "require('@tars/stream');require('@tars/rpc')"); err != nil {
+	if _, err := command(dir, 10*time.Second, "node", "-e", "require('@tars/stream')"); err != nil {
 		return nil, err
 	}
 	if lang == "typescript" {

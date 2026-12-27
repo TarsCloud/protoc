@@ -17,6 +17,7 @@ package compiler
 
 import (
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -232,6 +233,15 @@ func (f *FuncGenerator) SupportedFeatures() uint64 {
 func (f *FuncGenerator) Generate(req *GenerateRequest, ctx *GeneratorContext) error {
 	if f.GenerateFunc == nil {
 		return i18n.Errorf("generator %q has no GenerateFunc", "生成器 %q 缺少 GenerateFunc", f.LangName)
+	}
+	if req != nil && len(req.Options) > 0 {
+		// Normalize booleans on a private copy, never on a shared request.
+		local := *req
+		local.Options = maps.Clone(req.Options)
+		req = &local
+		if err := validateBuiltinOptions(f.LangName, req.Options); err != nil {
+			return err
+		}
 	}
 	return f.GenerateFunc(req, ctx)
 }

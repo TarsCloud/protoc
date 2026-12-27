@@ -395,25 +395,25 @@ module FullApp
 	for _, want := range []string{
 		"class FullServicePrxProxy(invoker: TarsProxyInvoker) : AbstractTarsProxy(invoker), FullServicePrx {",
 		// 0-param void sync & promise pass null writer & null reader
-		`this.invoker.invokeSync<Void?>("ping", null, null, _tars_ctx)`,
-		`return this.invoker.invokePromise<Void?>("ping", null, null, _tars_ctx)`,
+		`this.invoker.invokeSync<Void?>("ping", null, null, ctx)`,
+		`return this.invoker.invokePromise<Void?>("ping", null, null, ctx)`,
 		// async oneway null check
-		"val _tars_onSuccess: Consumer<TarsInputStream>? = if (_tars_cb == null) null else Consumer { _ ->",
-		"_tars_cb.callback_ping()",
+		"val _tars_onSuccess: Consumer<TarsInputStream>? = if (callback == null) null else Consumer { _ ->",
+		"callback.callback_ping()",
 		// voidWithOut reader returns null (Void?)
 		"val _tars_reader = TarsBodyReader<Void?> { _tars_is ->",
 		"null",
 		// routedCall tag 1 (in + routekey), tag 2 (out), tag 3 (in)
-		"withRouteKey(_tars_ctx, _tars_p1)",
-		"_tars_os.write(_tars_p1, 1)",
-		"_tars_os.write(_tars_p3, 3)",
+		"withRouteKey(ctx, userId)",
+		"_tars_os.write(userId, 1)",
+		"_tars_os.write(suffix, 3)",
 		`val _tars_o2: String = _tars_is.read("", 2, false)`,
-		"_tars_cb.callback_routedCall(_tars_ret, _tars_o2)",
+		"callback.callback_routedCall(_tars_ret, _tars_o2)",
 		// safe non-null fallbacks on invokeSync
-		`return this.invoker.invokeSync<Boolean>("checkFlag", null, _tars_reader, _tars_ctx) ?: false`,
-		`return this.invoker.invokeSync<ByteArray>("fetchBytes", _tars_writer, _tars_reader, _tars_ctx) ?: ByteArray(0)`,
+		`return this.invoker.invokeSync<Boolean>("checkFlag", null, _tars_reader, ctx) ?: false`,
+		`return this.invoker.invokeSync<ByteArray>("fetchBytes", _tars_writer, _tars_reader, ctx) ?: ByteArray(0)`,
 		// safe out-holder write
-		"(_tars_p10 as Holder<*>).value?.let { _tars_os.write(it, 10) }",
+		"(rsp as Holder<*>).value?.let { _tars_os.write(it, 10) }",
 	} {
 		if !strings.Contains(proxyCode, want) {
 			t.Errorf("FullServicePrxProxy.kt missing %q\n%s", want, proxyCode)
@@ -719,7 +719,7 @@ module object
 		"override fun `when`(",
 		`this.invoker.invokeSync<Int>("when",`,
 		// onlyOut async has 0 in-params so writer must be null
-		`this.invoker.invokeAsync("onlyOut", null, _tars_cb, _tars_onSuccess, _tars_ctx)`,
+		`this.invoker.invokeAsync("onlyOut", null, callback, _tars_onSuccess, ctx)`,
 	} {
 		if !strings.Contains(proxyCode, want) {
 			t.Errorf("KeywordServicePrxProxy.kt missing %q\n%s", want, proxyCode)

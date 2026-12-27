@@ -1,4 +1,6 @@
 class _Struct(tarscore.struct):
+    _write_defaults = False
+
     def __repr__(self):
         return str(self.__dict__)
 
@@ -6,7 +8,7 @@ class _Struct(tarscore.struct):
     def writeTo(cls, stream, value):
         for name, coder, tag, required, default in cls._fields:
             field = getattr(value, name)
-            if required or field != default():
+            if cls._write_defaults or required or field != default():
                 stream.write(coder, tag, field)
 
     @classmethod

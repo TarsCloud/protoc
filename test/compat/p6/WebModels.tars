@@ -1,0 +1,20 @@
+module Browser {
+    enum Mode { Normal = 7, Advanced };
+    const string Label = "Tars";
+    struct Entry {
+        0 require int id = -1;
+    };
+    struct Settings {
+        0 require string title = "中文";
+        1 optional bool enabled;
+        2 optional bool visible = true;
+        3 optional Mode mode;
+        4 optional Mode selected = Advanced;
+        5 optional Entry current;
+        6 optional vector<byte> bytes;
+        7 optional map<string, vector<Entry> > groups;
+    };
+    interface Service {
+        int save(Settings settings);
+    };
+};

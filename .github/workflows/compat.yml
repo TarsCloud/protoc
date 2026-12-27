@@ -41,6 +41,17 @@ jobs:
           cache: false
       - run: go test ./...
       - run: TARSC_LANG=zh go test ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile and execute historical TS, JS, Python, PHP and C# consumers
+        run: |
+          export NODE_TEST_ROOT="$RUNNER_TEMP/historical-node"
+          npm install --prefix "$NODE_TEST_ROOT" --ignore-scripts --no-audit --no-fund @tars/rpc@2.0.17 @tars/stream@2.1.2 typescript@5.9.3 @types/node@20
+          bash test/compat/test_historical.sh node python php csharp
       - run: python3 -B test/handbook/test_runner.py RunnerTest.test_lock_mutations
       - run: bash test/compat/test_signed_release.sh
       - run: bash test/compat/test_publish.sh
@@ -67,6 +78,20 @@ jobs:
           fi
           bash build.sh dist
           (cd dist && sha256sum -c checksums.txt && sha256sum -c tarsc-sdk.sha256 && sha256sum -c tarsc-compat.sha256)
+      - name: Install candidate through pinned Go and Web launchers and run old projects
+        run: |
+          export NODE_TEST_ROOT="$RUNNER_TEMP/historical-node"
+          workspace="$RUNNER_TEMP/launcher-tests"
+          mkdir -p "$workspace/protoc/test/interop"
+          cp -R test/compat "$workspace/protoc/test/"
+          cp test/interop/env.sh "$workspace/protoc/test/interop/"
+          while read -r path repo sha; do
+            git init -q "$workspace/$path"
+            git -C "$workspace/$path" fetch --no-tags --depth=1 "https://github.com/$repo.git" "$sha"
+            git -C "$workspace/$path" checkout -q --detach "$sha"
+          done < test/compat/launchers.lock
+          bash "$workspace/protoc/test/compat/test_candidate_launchers.sh" "$PWD/dist"
+          TARSC_EXECUTABLE="$PWD/dist/linux-amd64/tarsc" bash "$workspace/protoc/test/compat/test_legacy_sdk.sh" csharp
       - name: Check standalone Protobuf plugin without Tars parser tools
         run: |
           sudo apt-get update
@@ -182,6 +207,10 @@ jobs:
         run: |
           bash build.sh test-codec --langs=cpp,go,java,rust
           bash build.sh test-codec --langs=go --go-classic --case=BIN-18
+      - name: Check Java and Android wire bytes, Kotlin callers, Go reuse and C enums
+        run: bash protoc/test/compat/test_p2.sh
+      - name: Compile and run historical Android and Rust consumers
+        run: bash protoc/test/compat/test_historical.sh android rust
       - name: Run Apple models and check independent legacy tools
         run: |
           # TarsTup 0ee48ea copies past the destination in JString_copy.

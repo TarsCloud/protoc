@@ -1,0 +1,23 @@
+package Demo
+
+import (
+	"testing"
+
+	"github.com/TarsCloud/TarsGo/tars/protocol/codec"
+)
+
+func TestReuse(t *testing.T) {
+	var msg Msg
+	for _, data := range [][]byte{{0, 42, 22, 1, 'x'}, {0, 42}, {0, 42, 22, 0}} {
+		if err := msg.ReadFrom(codec.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if len(data) == 5 {
+			want = "x"
+		}
+		if msg.Id != 42 || msg.Text != want {
+			t.Fatalf("reading %x: %+v", data, msg)
+		}
+	}
+}

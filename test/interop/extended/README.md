@@ -1,4 +1,4 @@
-# TARS v1 TCP RPC 互操作测试
+# TARS、TUP 和 JSON TCP RPC 互操作测试
 
 在 protoc 根目录运行。各模式共用 [IDL](../complex.tars)、生成器和[调度脚本](../run_4x4.sh)。行是客户端，列是服务端。
 
@@ -16,8 +16,10 @@
 | --extended | 追加 Python、PHP、Node.js 和 TypeScript | 客户端和服务端 |
 | --kotlin | 追加 Kotlin/JVM | 客户端和服务端 |
 | --android | 追加 Android ART | 客户端 |
+| --android-jvm | 在宿主 JVM 上用 tars-android 和 tars-codec 的真实 JAR 跑同一组调用，与 --android 互斥 | 客户端 |
+| --protocols | 自动启用 --extended，追加 TUP 和 JSON | Python 和 Node.js 客户端 |
 
-三个选项可以组合使用。选择 Kotlin 会同时增加一行客户端和一列服务端，选择 Android 只增加一行客户端。每个方向执行 `tars_ping` 和 [全部 10 个业务方法](../INTEROP_PLAN.md)。各语言的输入和断言按绑定类型适配，以下是主要检查项。
+各选项可以组合使用。选择 Kotlin 会同时增加一行客户端和一列服务端，选择 Android 只增加一行客户端。每个方向执行 `tars_ping` 和 [全部 10 个业务方法](../INTEROP_PLAN.md)。各语言的输入和断言按绑定类型适配，以下是主要检查项。
 
 - `echoScalars` 校验有符号、无符号整数、长整数、中文和二进制字段。
 - `processBinaryAndVectors`、`transformNestedMaps` 检查字节反转、整数倍增、字符串前缀、结构体列表和嵌套映射。
@@ -26,6 +28,30 @@
 - `handleEnumAndConst` 验证枚举输入、枚举返回、状态迁移、版本和服务名。分别验证 step 为零和正数的情况。
 - `voidWithOutOnly` 验证无返回值时的多个 out 参数，检查文本和包含 00、7f、80、ff 的二进制串。新增客户端使用中文输入。
 - `checkOptionalDefaults` 验证结构体中的布尔、整数、浮点、字符串和枚举。分别发送默认值、显式 false／零／空串和自定义值，断言服务端读取的值及业务返回码。线上是否省略缺省字段由[编解码矩阵](../../conformance/README.md)的字节比较另行验证。
+
+## TUP 和 JSON 协议回归
+
+使用当前源码重新构建各运行库，包括 TarsJava、Python 的 C++ 内核和 phptars。单独更新编译器无法替换已部署的 SDK。以下命令在 protoc 根目录运行。
+
+```bash
+./build.sh test-interop --protocols --kotlin --behavior --push
+python3 -Bu test/compat/test_mixed.py --protocols
+```
+
+工作区根目录的 `bash scripts/test-compat.sh protocols` 用本地发布包和各仓库 HEAD 运行完整协议矩阵，需先准备下方列出的依赖。检查未提交的工作区变更时，直接运行上面的两条命令。
+
+指定 `TARSPHP_LEGACY_DIR` 可额外使用该目录下的 `tars-client/src` 调用当前 PHP 服务，校验旧版客户端读取空串和负数字符串。根目录的 protocols 组从本地 Git 提取 189031f 用于这项检查。
+
+第一条命令的 `--protocols` 自动启用 `--extended`，加载相邻的 nodejs/rpc 源码，运行 TARS v1 矩阵后复用同一批服务进程。第二条命令按兼容性测试环境准备独立旧编译器，在当前 SDK 上编译新旧 C++、Java 和 Rust 工程，交换客户端和服务端，并对两代服务端运行 Python 协议探针。
+
+- Node 客户端使用 TUP v3 调用探活和十个方法。long_type=string 的输入和输出保持十进制字符串。
+- JSON v5 中，Node.js 和 TypeScript 的 `--long-type=string` 使用十进制字符串表示 long。向它们发送超过 JS 安全整数范围的值时必须使用字符串。其他矩阵服务端使用整数形式的 JSON 数字，调用方需使用保留整数精度的解析器。测试同时校验 `sumOut` 的类型和精确值，并在 TARS 和 TUP v3 下检查嵌套 long。输入包括正负 9007199254740993。
+- 设置 `TARS_LEGACY_PYTHON_BIN` 和 `TARS_LEGACY_PYTHON_PATH` 后，`--protocols` 还会生成旧版 Python 代理，用 Python 2.7 和 tup-python 逐个调用服务端并核对返回值及三个 out 参数。这些探针独立于主矩阵计数。准备环境见[兼容测试](../../compat/README.zh.md)。
+- Python 探针核对版本、请求 ID、返回码、业务返回、out、嵌套字节和缺省值。Java、Kotlin、Node.js 和 TypeScript 接受 TUP v2。C++、Go、Rust、Python 和 PHP 返回可解码的 v2 错误包，状态码为 -1，随后继续处理 v3 和 JSON v5。
+- JVM 使用原静态分发器。缺参必须报错。Java 另测 AsyncContext 的延迟回包。PHP JSON 同时保留空键和 tars_ret，void 不写返回键。PHP 测试使用 CLI 监听器，不包含 Swoole 生命周期。
+- 生成的 PHP 代理首次构造时检查 -99 的真实编解码，拒绝会将其解为 157 的旧扩展。旧扩展即使使用 -fsigned-char 重编，也可能丢失省略字段的缺省值。请从工作区根目录执行 `bash protoc/test/compat/test_php.sh` 验证扩展能力，建议使用包含 445f565 的扩展和包含 f15c80e 的客户端。已生成的旧代理也需要升级客户端才能正确读取空串和负数字符串。
+
+每种服务的协议结果在 `test/interop/.logs/protocols-语言.log`。协议用例独立于 v1 矩阵计数，失败会导致脚本退出。
 
 ## 服务端主动推送
 
@@ -52,7 +78,7 @@
 
 [本地测试](../go/behavior/)还检查新旧结构双向读写、未知枚举值保留、新增 required 和类型冲突报错、optional 默认值在线上省略及显式非默认值保留。Go 分发器须拒绝缺参、类型错误和未知方法，合法请求触发业务异常时只执行一次。只跑本地检查可执行 `bash test/interop/go/build.sh && (cd test/interop/go && GOWORK=off go test -v ./behavior)`，此时网络用例会跳过。
 
-普通调用写入 `test/interop/.logs/matrix.tsv`，行为测试单独写入同目录的 `behavior.tsv` 和 `behavior.log`，三个本地测试只记入日志。任一检查失败时命令返回非零。TCP 转发器控制回包顺序和时机，验证 Go 客户端的处理能力。其他客户端的故障处理、服务端主动超时取消、历史 SDK 组合、TUP、JSON 和 Swoole 生命周期需另测。Android 轻量客户端的并发乱序和断线测试另行执行。
+普通调用写入 `test/interop/.logs/matrix.tsv`，行为测试单独写入同目录的 `behavior.tsv` 和 `behavior.log`，三个本地测试只记入日志。任一检查失败时命令返回非零。TCP 转发器控制回包顺序和时机，验证 Go 客户端的处理能力。其他客户端的故障处理、服务端主动超时取消、历史 SDK 组合和 Swoole 生命周期需另测。Android 轻量客户端的并发乱序和断线测试另行执行。
 
 ## 环境
 

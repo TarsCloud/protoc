@@ -1,0 +1,1 @@
+module Split { const int CodeA = 7; enum Alpha { First = 7, Second }; struct A { 0 optional Alpha state; }; };

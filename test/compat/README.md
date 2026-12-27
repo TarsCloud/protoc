@@ -167,3 +167,24 @@ export TARSC_EXECUTABLE="$compiler"
 python3 -B protoc/test/compat/test_node.py
 sh protoc/test/compat/test_php.sh
 ```
+
+## Historical callers
+
+Run from the workspace root. Select languages as needed. Missing dependencies fail the selected tests. Use Node.js 22, Python 3, PHP CLI, .NET 8 and the Java and Rust setup above. Set ANDROID_CODEC_JAR to an absolute tars-codec jar path to use the standalone codec. Python, PHP and C# use SDK doubles to check signatures and local behavior. test_cpp.sh links historical service code against TarsCpp and exercises JSON dispatch.
+
+```bash
+export NODE_TEST_ROOT="$(mktemp -d)"
+npm install --prefix "$NODE_TEST_ROOT" --ignore-scripts --no-audit --no-fund @tars/rpc@2.0.17 @tars/stream@2.1.2 typescript@5.9.3 @types/node@20
+bash protoc/test/compat/test_historical.sh node python php csharp
+bash protoc/test/compat/test_historical.sh android rust
+```
+
+Run `bash protoc/test/compat/test_p2.sh` from the workspace root, optionally selecting a subset of `java kotlin go c`. Java and Android check wire bytes, strings, enums and missing fields. Kotlin compiles clients, services and models and runs a caller. Go checks object reuse. C checks duplicate enum names and header order. Kotlin uses the compiler in the Gradle distribution downloaded by TarsJava. Override KOTLIN_COMPILER_LIB with the Gradle lib directory or KOTLIN_JAVA with the java executable for the compiler.
+
+## Original SDKs and candidate launchers
+
+From the workspace root, build with `(cd protoc && bash build.sh dist)`. With the npm prefix above, run `bash protoc/test/compat/test_candidate_launchers.sh "$PWD/protoc/dist"`. This installs the candidate into isolated Go and Web caches using temporary copies of the launchers and lock. It exercises Make, go generate, Web proxy scripts and npm templates, then compiles callers and runs RPC. CI pins the projects in [launchers.lock](launchers.lock).
+
+Set TARSC_EXECUTABLE to an absolute compiler path and LEGACY_BIN to the independent tools directory. Run `python3 protoc/test/compat/test_sdk_layout.py` for the 23 historical Android, C#, Python and PHP path comparisons. Run `bash protoc/test/compat/test_legacy_sdk.sh csharp` for .NET 8 with real Tup.Tars sources and a Wup namespace alias, or supply the original assembly as WUP_SDK_DLL. The android target requires ANDROID_AGENT_CP for the original Agent SDK.
+
+Use `bash tup/export-legacy.sh /tmp/tup-legacy` with a new destination in an isolated environment. Set TARS_LEGACY_PYTHON_PATH and TARS_LEGACY_PHP_PATH to its tup-python and tup-php directories. Run `bash protoc/test/compat/test_legacy_sdk.sh python php` with Python 2.7, enum34 and PHP 7.4. Override the interpreters with TARS_LEGACY_PYTHON_BIN and TARS_LEGACY_PHP_BIN. With both legacy Python variables exported, the [RPC matrix](../interop/extended/README.md) adds a Python 2 proxy call per server under `--protocols`. The archived PHP target generates codecs only.

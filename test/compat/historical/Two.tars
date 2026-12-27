@@ -1,0 +1,2 @@
+#include "One.tars"
+module Split { const int CodeB = 9; enum Beta { Good, Bad }; struct B { 0 require A a; }; };

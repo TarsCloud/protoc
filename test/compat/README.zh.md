@@ -146,3 +146,38 @@ export TARSC_EXECUTABLE="$compiler"
 python3 -B protoc/test/compat/test_node.py
 sh protoc/test/compat/test_php.sh
 ```
+
+## 旧项目调用方
+
+从工作区根目录运行。可按语言选择测试，缺少所选依赖时会失败。需要 Node.js 22、Python 3、PHP CLI、.NET 8，以及前述 Java 和 Rust 环境。设置 ANDROID_CODEC_JAR 为 tars-codec 的绝对路径可改用独立编解码库。Python、PHP 和 C# 使用旧 SDK 接口替身，验证调用签名和本地行为。C++ 的旧服务实现和 JSON 分发由 test_cpp.sh 链接 TarsCpp 验证。
+
+```bash
+export NODE_TEST_ROOT="$(mktemp -d)"
+npm install --prefix "$NODE_TEST_ROOT" --ignore-scripts --no-audit --no-fund @tars/rpc@2.0.17 @tars/stream@2.1.2 typescript@5.9.3 @types/node@20
+bash protoc/test/compat/test_historical.sh node python php csharp
+bash protoc/test/compat/test_historical.sh android rust
+```
+
+从工作区根目录执行 `bash protoc/test/compat/test_p2.sh`，也可指定 `java kotlin go c` 中的部分语言。Java 和 Android 对照空串、枚举、缺失字段和实际字节。Kotlin 编译客户端、服务端及模型并执行调用方。Go 检查复用对象，C 检查同名枚举和头文件顺序。Kotlin 默认使用前述 TarsJava Gradle 包中的编译器，可用 KOTLIN_COMPILER_LIB 指定 Gradle 的 lib 目录，KOTLIN_JAVA 指定启动编译器的 java 可执行文件。
+
+## 原版 SDK 布局与候选包
+
+从工作区根目录运行。设置 `LEGACY_BIN` 为独立旧工具所在目录，`NODE_TEST_ROOT` 沿用上面的 npm 环境。布局测试对比 Android、C#、Python、PHP 的 23 组相对路径。候选包测试在临时目录替换启动器副本的锁文件，分别安装和校验 Go、Web 的缓存，执行 Make、go generate、Web 代理脚本和 npm 模板，编译旧调用方并发起 RPC。CI 使用 [固定的项目版本](launchers.lock)。
+
+```bash
+(cd protoc && bash build.sh dist)
+bash protoc/test/compat/test_candidate_launchers.sh "$PWD/protoc/dist"
+export TARSC_EXECUTABLE="$PWD/protoc/dist/$(go env GOOS)-$(go env GOARCH)/tarsc"
+python3 protoc/test/compat/test_sdk_layout.py
+bash protoc/test/compat/test_legacy_sdk.sh csharp
+
+# 隔离环境需要 Python 2.7、enum34 和 PHP 7.4
+sdk=$(mktemp -d)/sdk
+bash tup/export-legacy.sh "$sdk"
+export TARS_LEGACY_PYTHON_BIN=python2.7 TARS_LEGACY_PYTHON_PATH="$sdk/tup-python"
+export TARS_LEGACY_PHP_BIN=php7.4 TARS_LEGACY_PHP_PATH="$sdk/tup-php"
+bash protoc/test/compat/test_legacy_sdk.sh python php
+bash protoc/test/interop/run_4x4.sh --protocols --kotlin --android-jvm --behavior --push
+```
+
+最后一项还需要[矩阵运行库](../interop/extended/README.md)。旧版 Python 代理逐个调用真实服务。旧版 PHP 只生成模型，测试编解码。C# 默认使用 .NET 8、真实 Tup.Tars 源码及 Wup 命名空间别名。提供原版程序集绝对路径 `WUP_SDK_DLL` 可直接测试旧库。设置 `ANDROID_AGENT_CP` 后用 `bash protoc/test/compat/test_legacy_sdk.sh android` 编译原版 Agent 调用方。Android JVM 和 ART 矩阵使用新版轻量客户端。

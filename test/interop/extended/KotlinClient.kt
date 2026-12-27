@@ -26,7 +26,8 @@ private fun exercise(p: ComplexServicePrx) {
     val version = Holder<Int>()
     val name = Holder<String>()
     for (step in 0..1) {
-        check(p.handleEnumAndConst(2, step, next, version, name) == if (step == 0) 2 else 10)
+        check((p as ComplexServicePrxProxy).handleEnumAndConst(
+            inputStatus = 2, step = step, nextStatus = next, schemaVersion = version, serviceName = name, ctx = null) == if (step == 0) 2 else 10)
         check(next.value == 10 && version.value == 3 && name.value == "ComplexInteropService")
     }
     val bytes = Holder<ByteArray>()

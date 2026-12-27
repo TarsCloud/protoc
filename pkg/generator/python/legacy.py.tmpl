@@ -1,0 +1,14 @@
+
+def _legacy_invoke(proxy, method, signature, args, context):
+    params, results = signature
+    stream = tarscore.TarsOutputStream()
+    for (_, coder, tag, _), value in zip((p for p in params if not p[3]), args):
+        stream.write(coder, tag, value)
+    if context is None:
+        context = ServantProxy.mapcls_context()
+    response = proxy.tars_invoke(ServantProxy.TARSNORMAL, method, stream.getBuffer(), context, None)
+    if not results:
+        return None
+    reader = tarscore.TarsInputStream(response.sBuffer)
+    values = tuple(reader.read(coder, tag, True) for _, coder, tag in results)
+    return values[0] if len(values) == 1 else values

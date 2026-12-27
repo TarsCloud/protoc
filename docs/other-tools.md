@@ -32,14 +32,14 @@ Run `bash test/compat/p6/run.sh all` to compare encoded Msg bytes. Requires sibl
 
 ## Android codecs
 
-For a direct TCP client use `tarsc --android_out=client:gen Sample.tars` or `tars2android --client --dir=gen Sample.tars`. The generated prx.Demo.EchoPrx supports blocking and Future calls, Holder outputs and context. Void operations without output parameters also get a one-way method. Use the tars-android and tars-codec JARs from TarsJava. Legacy Agents and callbacks require migration. Custom third-party extends-package values are unsupported in client mode.
+For a direct TCP client use `tarsc --android_out=client:gen Sample.tars` or `tars2android --client --dir=gen Sample.tars`. The generated prx.Demo.EchoPrx supports blocking and Future calls, Holder outputs and context. Void operations without output parameters also get a one-way method. Use the tars-android and tars-codec JARs from TarsJava. Use `--agent` for legacy Agents and callbacks. Custom third-party extends-package values are unsupported in client mode.
 
 
-`tarsc --android_out=gen Sample.tars` and `tarsc --compat=tars2android --dir=gen Sample.tars` use the same generator. The installed tars2android alias also works. Interfaces produce no Agent, callback or server code. The default preserves module case and uses com.tars.tup.tars. Pass included files as inputs to generate their types. Start in an empty directory since existing Agents are left untouched.
+`tarsc --android_out=gen Sample.tars` and `tarsc --compat=tars2android --dir=gen Sample.tars` use the same generator. The installed tars2android alias also works. By default, interfaces produce no Agent, callback or server code. The default preserves module case and uses com.tars.tup.tars. Pass included files as inputs to generate their types. Start in an empty directory since existing Agents are left untouched.
 
 The standalone tars-codec JAR supports the default Android package names. Keep existing RPC dependencies and avoid mixing this JAR with tars-common-api. Use `--android_out=runtime=tarsjava:gen` to target TarsJava directly. This option excludes extends-package. Optional scalars, enums and strings equal to their defaults are omitted by default. Set `--check-default=false` to send them explicitly. Missing fields of these types reset to their schema defaults.
 
-Options include `--base-package=org.example`, `--extends-package=com.tars`, `--not-force-array`, `--check-default=true`, `--with-JavaBeanRule` and `--include`. Vectors default to arrays. In list mode vector<byte> still maps to byte[]. Native CLI example: `--android_opt=base-package=org.example,not-force-array=true`. Set the charset on the streams. Legacy comparison, cloning and hash helpers are outside the codec scope.
+`--with-charset=GBK` preserves the original behavior. Set the encoding on the runtime streams. Options include `--base-package=org.example`, `--extends-package=com.tars`, `--not-force-array`, `--check-default=true`, `--with-JavaBeanRule` and `--include`. Vectors default to arrays. In list mode vector<byte> still maps to byte[]. Native CLI example: `--android_opt=base-package=org.example,not-force-array=true`. Set the charset on the streams. Models retain the legacy equals, clone and hashCode methods.
 
 ## Test cases and the Protobuf plugin
 
@@ -58,13 +58,13 @@ cmake --build build/compat --parallel 3
 | Legacy command | Scope |
 | --- | --- |
 | `tars2c --dir=gen Sample.tars` | Go `tarsc --c_out=gen Sample.tars` emits Sample.c and Sample.h for Tars_c.h and Tars_c.c. Supports --header, --include and --check-default=false |
-| `tars2android --dir=gen Sample.tars` | Go tarsc emits Android Java structs, enums, constants and TUP codecs under prx.Demo. Add `--client` for lightweight RPC. Legacy Agents require the old SDK |
+| `tars2android --dir=gen Sample.tars` | Go tarsc emits Android Java structs, enums, constants and TUP codecs under prx.Demo. Add `--client` for lightweight RPC. Use `--agent` with the legacy TUP SDK |
 | `tars2case --json Sample.tars` or `tars2case --web Sample.tars` | Go tarsc generates benchmark, JSON and Web cases |
 | `tarsmerge --out=merged.tars Box.tars` | P10 uses `tarsc merge --out=merged.tars Box.tars` with the same command alias |
-| `tars2cs` and `tars2oc` | Go tarsc generates per-type codecs for Tup.Tars and TarsObjectV2.h respectively. Both omit RPC |
-| `tools/tars2php` | The old C++ tool and pure PHP runtime were removed. Both Composer and standalone output use phptars `TARS_Struct`. Standalone files include the interface and proxy. Set the servant name in the client configuration |
+| `tars2cs` and `tars2oc` | Go tarsc generates per-type codecs for Tup.Tars and TarsObjectV2.h respectively. C# defaults to `--runtime=tup`. Use `--header` for Objective-C dependency headers. Both omit RPC |
+| `tools/tars2php` | Use `--runtime=protocol` with Tars\Protocol and supply the proxy transport. Projects with a legacy tars.php can generate `*_wup.php` using `--tup`. Both Composer and standalone output use phptars `TARS_Struct`. Standalone files include the interface and proxy. Set the servant name in the client configuration |
 | `pb2tarscpp` | Protobuf plugin for existing .proto workflows |
 | `tars2cpp`, `tars2node` | Unified compiler aliases |
-| `tools/tars2python` | The C++ generator was removed. The Python wheel still provides `tars2py` and `tars2python` for tars.kernel. Keep an older SDK for tars.__rpc or --base-package |
+| `tools/tars2python` | The C++ generator was removed. The Python wheel still provides `tars2py` and `tars2python` for tars.kernel. Use `--base-package` for qualified imports. Use `--runtime=legacy` with an older SDK for tars.__rpc |
 
 [Sample IDL](../test/compat/p6/Sample.tars) · [Replay script](../test/compat/p6/run.sh)

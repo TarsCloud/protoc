@@ -62,13 +62,20 @@ async function exercise(api, proxy) {
     expected.tags.push('tag');
     expected.note = 'root-default|tag';
     assert.deepEqual(r.return.toObject(), expected);
-    r = (await proxy.computeWithOutParams(5, 5000000000, 'sum')).response;
+    r = (await proxy.computeWithOutParams(5, "5000000000", 'sum')).response;
     assert.equal(r.return, 'sum=5000000005');
-    assert.equal(r.arguments.sumOut, 5000000005);
+    assert.equal(r.arguments.sumOut, "5000000005");
     assert.deepEqual(r.arguments.sequenceOut.toObject(), [5, 6, 7]);
     assert.equal(r.arguments.middleOut.recordId, '5000000005');
     assert.deepEqual(r.arguments.rootOut.primaryRecord.groupedLabels.toObject(), {5: ['sum', 'seq']});
     assert.equal(r.arguments.rootOut.toObject().historyRecords[0].primaryLeaf.uiVal, 3000000100);
+    for (const delta of ['9007199254740993', '-9007199254740993']) {
+        const exact = (await proxy.computeWithOutParams(2, delta, 'exact')).response;
+        const total = String(BigInt(delta) + 2n);
+        assert.equal(exact.return, 'exact=' + total);
+        assert.equal(exact.arguments.sumOut, total);
+        assert.equal(exact.arguments.middleOut.recordId, total);
+    }
     r = (await proxy.routeByKey('key', mid)).response;
     assert.equal(r.return, 237);
     assert.equal(r.arguments.echoedRouteKey, 'key');
@@ -87,6 +94,7 @@ async function exercise(api, proxy) {
 async function client() {
     const api = require('./complexProxy').InteropTest;
     const proxy = rpc.client.stringToProxy(api.ComplexServiceProxy, obj + '@' + endpoint);
+    if (mode === 'tup') proxy.setVersion(S.Tup.TUP_SIMPLE);
     await exercise(api, proxy);
     for (const step of [0, 1]) {
         const {response} = await proxy.handleEnumAndConst(2, step);
@@ -146,7 +154,7 @@ function server() {
         }
         computeWithOutParams(current, base, delta, label) {
             const {MiddleRecord, RootEnvelope} = require('./complex').InteropTest;
-            const sum = base + delta;
+            const sum = String(BigInt(base) + BigInt(delta));
             const leaf = {flag: true, bVal: 7, ubVal: 200, sVal: -300, usVal: 40000, iVal: base,
                 uiVal: 3000000100, lVal: String(sum), fVal: 1.25, dVal: 2.5, strVal: label,
                 binaryPayload: Buffer.from([1, 2, 127, 128, 255])};

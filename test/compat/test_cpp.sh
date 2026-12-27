@@ -31,3 +31,16 @@ for version in legacy unified; do
     "$tmp/$version-test"
     echo "$version C++ callbacks passed"
 done
+
+# Exercise the legacy XML API with the SDK and compile the proxy against
+# SDKs that no longer expose tars_setMasterFlag.
+mysql_include="${TARS_MYSQL_INCLUDE:-$cpp/build/src/mysql/include}"
+opts=(--tarsMaster '--xml=[echo,ping*]')
+if [[ -f "$mysql_include/mysql.h" ]]; then
+    opts+=(--sql)
+    flags+=(-I"$mysql_include" -DTEST_TARS_SQL)
+fi
+"$TARSC_BIN" --compat=tars2cpp "${opts[@]}" --dir="$tmp/extras" "$here/p6/Sample.tars"
+"${CXX:-c++}" "${flags[@]}" -I"$tmp/extras" "${TARS_INCLUDES[@]}" \
+    "$here/cpp_extras.cpp" "${libs[@]}" -o "$tmp/extras-test"
+"$tmp/extras-test"

@@ -1,0 +1,1 @@
+module Demo { struct Keyed { 0 require int id; 1 optional string value; }; key[Keyed,id]; };

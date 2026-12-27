@@ -1,6 +1,8 @@
 package com.qq.tars.interop.complex;
 
 import com.qq.tars.common.support.Holder;
+import com.qq.tars.rpc.protocol.tars.TarsBodyWriter;
+import com.qq.tars.server.core.AsyncContext;
 import com.qq.tars.interop.complex.interopcommon.CommonMeta;
 import com.qq.tars.interop.complex.interopcommon.CommonResult;
 import com.qq.tars.interop.complex.interopcommon.CommonStatus;
@@ -139,6 +141,25 @@ public final class ComplexInteropServer {
             nextStatus.value = next;
             schemaVersion.value = InteropTestConst.COMPLEX_SCHEMA_VERSION;
             serviceName.value = InteropTestConst.COMPLEX_SERVICE_NAME;
+            if (step == 12345) {
+                try {
+                    AsyncContext async = AsyncContext.startAsync();
+                    java.util.concurrent.CompletableFuture.runAsync(() -> {
+                        try {
+                            async.writeResult((TarsBodyWriter) os -> {
+                                os.write(next, 0);
+                                os.write(nextStatus.value, 3);
+                                os.write(schemaVersion.value, 4);
+                                os.write(serviceName.value, 5);
+                            });
+                        } catch (java.io.IOException e) {
+                            throw new java.io.UncheckedIOException(e);
+                        }
+                    });
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
             return step > 0 ? next : inputStatus;
         }
 

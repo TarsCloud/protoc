@@ -38,7 +38,10 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangDescription: "PHP 代码",
 		LangFileExt:     ".php",
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
-			if req.Options["compat"] == "composer" {
+			switch req.Options["compat"] {
+			case "tup", "wup":
+				return generateTup(req, ctx)
+			case "composer":
 				return composer(req, ctx)
 			}
 			return standalone(req, ctx)
@@ -72,16 +75,25 @@ func standalone(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) e
 			marker = "<?php\n"
 		}
 		fmt.Fprintf(&out, "%snamespace %s;\n", marker, ns.Name)
-		if len(ns.Interfaces) > 0 {
+		protocol := req.Options["compat"] == "protocol"
+		if !protocol && len(ns.Interfaces) > 0 {
 			out.WriteString(clientImports)
 		}
 		for _, e := range ns.Enums {
 			out.WriteString(generateEnum(e))
 		}
 		for _, s := range ns.Structs {
-			out.Write(b.structure(s))
+			if protocol {
+				b.protocolModel(&out, s)
+			} else {
+				out.Write(b.structure(s))
+			}
 		}
 		for _, i := range ns.Interfaces {
+			if protocol {
+				protocolService(&out, i)
+				continue
+			}
 			b.server = true
 			out.Write(b.service(i))
 			b.server = false

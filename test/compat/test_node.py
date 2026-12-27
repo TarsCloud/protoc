@@ -8,17 +8,72 @@ import tempfile
 from test_go_python import legacy_env, legacy_tool, port, root, run, server
 
 
+def check_web(work, tsc, tool, reference=None):
+    fixture = root / 'protoc/test/compat/p6/WebModels.tars'
+    source = fixture.read_text(encoding='utf-8')
+    work.mkdir()
+    (work / fixture.name).write_text(source, encoding='utf-8')
+    run(work, tool, '--compat=tars2node', '--ts', '--web', '--dir=current', fixture.name)
+    files = ['current/WebModelsTars.ts']
+    if reference:
+        # The C++ generator converts GBK source literals to UTF-8 on output.
+        (work / fixture.name).write_text(source, encoding='gbk')
+        run(work, reference, '--ts', '--web', '--dir=legacy', fixture.name, env=legacy_env())
+        files.append('legacy/WebModelsTars.ts')
+    run(work, tsc, '--strict', '--skipLibCheck', '--target', 'es2020',
+        '--module', 'commonjs', *files)
+    run(work, 'node', '-e', """
+const assert = require('assert').strict;
+function inspect(dir) {
+    const { Browser } = require('./' + dir + '/WebModelsTars.js');
+    const a = new Browser.Settings(), b = new Browser.Settings();
+    assert(a.current instanceof Browser.Entry);
+    assert(Array.isArray(a.bytes));
+    assert(a.groups instanceof Map);
+    assert(!('_writeTo' in a || 'toBinBuffer' in a || 'toObject' in a));
+    a.groups.set('key', [a.current]);
+    a.bytes.push(1);
+    a.current.id = 42;
+    assert.strictEqual(b.groups.size, 0);
+    assert.strictEqual(b.bytes.length, 0);
+    assert.strictEqual(b.current.id, -1);
+    assert.strictEqual(b.title, '中文');
+    return {exports: Object.keys(Browser).sort(), label: Browser.Label,
+            mode: Browser.Mode, defaults: JSON.parse(JSON.stringify(b))};
+}
+const current = inspect('current');
+if (process.argv[1] === 'compare') assert.deepStrictEqual(current, inspect('legacy'));
+""", "compare" if reference else "current")
+
+
 def check(work, prefix):
-    tool = os.environ['TARSC_EXECUTABLE']
+    assets = os.getenv('TARSC_TEST_ASSETS')
+    proxy = work / 'proxy'
+    shutil.copytree(root / 'web/rpc/proxy', proxy, ignore=shutil.ignore_patterns('tarsc-sdk'))
+    if assets:
+        shutil.copyfile(Path(assets) / 'tarsc.lock', proxy / 'tarsc.lock')
+        installer = proxy / 'scripts/install-tarsc.sh'
+        run(work, 'sh', installer, '--assets', assets, env=legacy_env())
+        tool = run(work, 'sh', installer, '--resolve', env=legacy_env(), capture_output=True).stdout.strip()
+        assert Path(tool).is_relative_to(Path(os.environ['TARSC_CACHE_DIR']))
+        bad = subprocess.run(['sh', installer, '--resolve'], capture_output=True,
+                             env=dict(legacy_env(), TARSC_EXECUTABLE=shutil.which('node')))
+        assert bad.returncode and b'SHA256 mismatch' in bad.stderr, bad.stderr
+    else:
+        tool = os.environ['TARSC_EXECUTABLE']
+    reference = legacy_tool('LEGACY_TARS2NODE') if os.getenv('P7_MIXED') == '1' else None
+    web_reference = reference
+    if reference and '--web' not in run(work, reference, '--help', capture_output=True, env=legacy_env()).stdout:
+        print('Legacy tars2node lacks --web, checking current browser models only')
+        web_reference = None
+    check_web(work / 'web', prefix / 'node_modules/.bin/tsc', tool, web_reference)
     fixtures = root / "protoc/test/compat/p6"
     run(work, tool, "--compat=tars2node", "--dir=codec", fixtures / "Codec.tars",
         fixtures / "Defaults.tars", fixtures / "More.tars")
     shutil.copyfile(fixtures / "node_codec.cjs", work / "codec.cjs")
     run(work, "node", "codec.cjs", work / "codec")
     sdk = os.getenv('TARSC_TEST_SDK')
-    script_env = legacy_env() if sdk else os.environ
-    proxy = work / 'proxy'
-    shutil.copytree(root / 'web/rpc/proxy', proxy, ignore=shutil.ignore_patterns('tarsc-sdk'))
+    script_env = legacy_env() if sdk or assets else os.environ
     shutil.copytree(proxy, work / 'baseline')
     generated = [p for p in proxy.rglob('*.js') if p.stem.endswith(('Proxy', 'Tars'))]
     saved = {p: p.read_bytes() for p in proxy.rglob('*') if p.is_file() and p not in generated}
@@ -59,7 +114,12 @@ for (const file of process.argv.slice(1)) {
         const C = api[name];
         assert(C, name);
         if (name.endsWith('Proxy')) {
-            for (const method of Object.keys(original)) assert.deepStrictEqual(C[method],original[method]);
+            for (const method of Object.keys(original)) {
+                assert.deepStrictEqual(C[method], original[method]);
+                assert.deepStrictEqual(Object.keys(C[method]), Object.keys(original[method]));
+                for (const fn of ['tarsEncoder','tupEncoder','tarsDecoder','tupDecoder','errorResponser'])
+                    assert.equal(typeof C[method][fn], 'function');
+            }
             for (const method of Object.keys(original.prototype)) assert.equal(typeof C.prototype[method], 'function');
         } else if (typeof original === 'object') {
             for (const key of Object.keys(original)) {
@@ -101,16 +161,27 @@ require('./proxy/getservant/lib/getEndpoint');
         cli = root / 'nodejs/nodetools-cli'
         for file in ['package.json', 'tarsc.lock']:
             shutil.copy(cli / file, package)
+        if assets:
+            shutil.copyfile(Path(assets) / 'tarsc.lock', package / 'tarsc.lock')
         shutil.copytree(cli / 'scripts', package / 'scripts')
         run(dest, 'npm','run','generate', env=script_env)
         assert (dest / folder / ('NodeTarsImp.' + ('js' if language=='javascript' else 'ts'))).exists()
     def gen(*args):
         run(work, tool, '--compat=tars2node', *args, stdout=subprocess.DEVNULL)
-    gen('--server', 'NodeTars.tars')
+    if assets:
+        # Exercise exactly the npm-generated service with the old business implementation.
+        for ext, folder, target in [('js', 'javascript/protocol', work), ('ts', 'typescript/src/protocol', work / 'ts')]:
+            target.mkdir(exist_ok=True)
+            shutil.copy(work / folder / ('NodeTars.' + ext), target)
+            if ext == 'ts':
+                shutil.copy(work / folder / 'NodeTarsImp.ts', target)
+    else:
+        gen('--server', 'NodeTars.tars')
     gen('--client', '--dts', 'NodeTars.tars')
     assert (work / 'NodeTarsImp.js').read_bytes() == (sample / 'NodeTarsImp.js').read_bytes()
     gen('--client', '--ts', '--dir=ts', 'NodeTars.tars')
-    run(work, tool, '--typescript_out=ts', '--typescript_opt=runtime=tars,server=true', 'NodeTars.tars')
+    if not assets:
+        run(work, tool, '--typescript_out=ts', '--typescript_opt=runtime=tars,server=true', 'NodeTars.tars')
     lib = proxy / 'getservant/lib'
     gen('--ts', '--dir=ts', lib / 'EndpointF.tars')
     gen('--ts', '--client', '--dir=ts', lib / 'QueryF.tars')
@@ -137,12 +208,15 @@ user.name = endpoint.host;
     (work / 'local.conf').write_text(config.replace('14002', str(endpoint)).replace('10002', str(port())))
     (work / 'server.js').write_text((sample / 'main.js').read_text().replace('../../../../protal.js','@tars/rpc').replace('process.env.TARS_CONFIG || "./TARS.NodeTarsServer.config.conf"', '"./local.conf"'))
     rpc(work, work, endpoint)
-    if os.getenv('P7_MIXED') == '1':
+    if assets:
+        for name in ['local.conf', 'server.js', 'NodeTarsImp.js']:
+            shutil.copy(work / name, work / 'ts')
+        rpc(work / 'ts', work, endpoint)
+    if reference:
         old = work / 'old'
         old.mkdir()
         for name in ['local.conf', 'server.js', 'NodeTarsImp.js', 'NodeTars.tars']:
             shutil.copy(work / name, old)
-        reference = legacy_tool('LEGACY_TARS2NODE')
         for mode in ['--server', '--client']:
             for flags in [[], ['--ts', '--dir=ts']]:
                 run(old, reference, '--with-tars', mode, *flags, 'NodeTars.tars', env=legacy_env())

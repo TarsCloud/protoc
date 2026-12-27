@@ -13,7 +13,7 @@ import (
 )
 
 type v2Generator struct {
-	prefix           string
+	prefix, header   string
 	noNamespace, arc bool
 }
 
@@ -181,7 +181,7 @@ func (g v2Generator) model(req *compiler.GenerateRequest, ns string, s *ast.Stru
 	sort.Strings(imports)
 	h.WriteString("#import \"TarsObjectV2.h\"\n")
 	for _, n := range imports {
-		fmt.Fprintf(&h, "#import \"%s.h\"\n", n)
+		fmt.Fprintf(&h, "#import \"%s%s.h\"\n", g.header, n)
 	}
 	fmt.Fprintf(&h, "\n@interface %s : TarsObjectV2\n%s@end\n", name, props.String())
 	fmt.Fprintf(&m, "#import \"%s.h\"\n\n@implementation %s\n%s\n", name, name, synth.String())
@@ -225,7 +225,14 @@ func v2Enum(name string, e *ast.Enum) (string, string) {
 var v2Prefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 
 func generateV2(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
-	g := v2Generator{req.Option("with-namespace", ""), req.BoolOption("nonamespace", false), req.BoolOption("arc", false)}
+	g := v2Generator{prefix: req.Option("with-namespace", ""), noNamespace: req.BoolOption("nonamespace", false), arc: req.BoolOption("arc", false)}
+	header := strings.TrimSuffix(req.Option("header", ""), "/")
+	if strings.ContainsAny(header, "\"\r\n") {
+		return i18n.Errorf("invalid Objective-C header prefix", "无效的 Objective-C 头文件前缀")
+	}
+	if header != "" {
+		g.header = header + "/"
+	}
 	if g.prefix != "" && (!v2Prefix.MatchString(g.prefix) || g.noNamespace) {
 		return i18n.Errorf("invalid or conflicting Objective-C namespace %q", "Objective-C 命名空间 %q 无效或存在冲突", g.prefix)
 	}

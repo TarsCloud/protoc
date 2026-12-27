@@ -7,7 +7,7 @@
 ```bash
 (cd ../java && ./gradlew :examples:tars-native-server:installDist)
 export NODE_TEST_ROOT="$(mktemp -d)"
-npm install --prefix "$NODE_TEST_ROOT" --ignore-scripts --no-audit --no-fund @tars/rpc@2.0.17 @tars/stream@2.1.2 typescript@5.9.3 @types/node@20
+npm install --prefix "$NODE_TEST_ROOT" --ignore-scripts --no-audit --no-fund @tars/stream@2.1.2 typescript@5.9.3 @types/node@20
 "${KOTLINC:-kotlinc}" -version
 "${TARSPYTHON_BIN:-python3}" -c 'from tars.core import tarscore, tarsconst'
 "${TARSPHP_BIN:-php}" -r 'exit(PHP_INT_SIZE === 8 && class_exists("TUPAPI") ? 0 : 1);'
@@ -40,7 +40,7 @@ go run ./test/conformance/runner --langs=cpp,go
 
 ## Node.js、TypeScript 和 Kotlin
 
-- `NODE_TEST_ROOT` 是 npm 安装前缀，默认使用 protoc 根目录。两种 JS 目标各自生成独立文件。TypeScript 在严格模式下通过 tsc 编译后执行。它们共享 @tars/stream 与 @tars/rpc。测试使用 `runtime=tars`，未覆盖默认的 @aspect 路径。
+- `NODE_TEST_ROOT` 是 npm 安装前缀，默认使用 protoc 根目录。两种 JS 目标各自生成独立文件。TypeScript 在严格模式下通过 tsc 编译后执行。纯模型只依赖 @tars/stream。测试使用 `runtime=tars`，未覆盖默认的 @aspect 路径。
 - Kotlin 通过 `--kotlin_out` 生成，用 `KOTLINC` 指定编译器路径，默认使用 PATH 中的 kotlinc。与 Java 共用 TarsJava 的类路径，需包含 kotlin-stdlib。已验证 Kotlin 2.2.20。类名 Boolean 与内置类型同名的场景由 fields.tars 覆盖。
 - BIN-04 包含有符号 64 位上下限、±2⁵³ 及其两侧和压缩整数 127。JS 与 TS 通过以下配置将结构体中的直接 long 字段表示为十进制字符串。输入应从源头保留字符串，精度已丢失的 Number 无法恢复。未设置 long_type 时仍用 number。容器元素、RPC 方法的独立参数和返回值暂未纳入这项精度保证。
 

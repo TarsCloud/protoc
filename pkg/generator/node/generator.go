@@ -41,7 +41,7 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangDescription: "Node.js 代码",
 		LangFileExt:     ".js",
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
-			if req.Options["compat"] == "tars2node" || req.Options["runtime"] == "tars" {
+			if req.Options["compat"] == "tars2node" || req.Options["runtime"] == "tars" || req.BoolOption("web", false) {
 				return classic(req, ctx)
 			}
 			doc, err := req.ResolvedDocument(false)

@@ -28,16 +28,20 @@ ANDROID_REMOTE=""
 extended=0
 kotlin=0
 android=0
+android_jvm=0
 behavior=0
+protocols=0
 push=0
 for arg in "$@"; do
   case "$arg" in
     --extended) extended=1 ;;
     --kotlin) kotlin=1 ;;
     --android) android=1 ;;
+    --android-jvm) android_jvm=1 ;;
     --behavior) behavior=1 ;;
+    --protocols) protocols=1; extended=1 ;;
     --push) push=1 ;;
-    *) echo "Usage: $0 [--extended] [--kotlin] [--android] [--behavior] [--push]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--extended] [--kotlin] [--android | --android-jvm] [--behavior] [--push] [--protocols]" >&2; exit 2 ;;
   esac
 done
 export RPC_PUSH="$push"
@@ -47,7 +51,7 @@ if (( extended )); then
           "${INTEROP_NODE_PORT:-19107}" "${INTEROP_TYPESCRIPT_PORT:-19108}")
   NODE_TEST_ROOT="$(cd "${NODE_TEST_ROOT:-$REPO_ROOT}" && pwd)"
   TARSPHP_DIR="$(cd "${TARSPHP_DIR:-$WORKSPACE/php}" && pwd)"
-  if (( push )); then
+  if (( push || protocols )); then
     NODE_RPC_ROOT="${NODE_RPC_ROOT:-$WORKSPACE/nodejs/rpc}"
     export NODE_RPC_ROOT
   fi
@@ -59,7 +63,12 @@ if (( kotlin )); then
 fi
 N=${#LANGS[@]}
 CLIENTS=("${LANGS[@]}")
+if (( android && android_jvm )); then
+  echo "Choose --android or --android-jvm" >&2
+  exit 2
+fi
 if (( android )); then CLIENTS+=(android); fi
+if (( android_jvm )); then CLIENTS+=(android_jvm); fi
 M=${#CLIENTS[@]}
 MATRIX="${M}x${N}"
 
@@ -267,7 +276,7 @@ for ((i=4; i<N; i++)); do
     bash "$SCRIPT_DIR/extended/run.sh" "$lang" build 2>&1 | tee "$LOG_DIR/$lang-build.log"
   fi
 done
-if (( android )); then
+if (( android || android_jvm )); then
   build_android_client > "$LOG_DIR/android-build.log" 2>&1
 fi
 
@@ -377,6 +386,8 @@ for ((ci=0; ci<M; ci++)); do
       cd "$REPO_ROOT" || exit 1
       if [[ "$client" == kotlin ]]; then
         "$JAVA_BIN" -cp "$RPC_WORK/kotlin/classes:$TARSJAVA_CP" KotlinClientKt "$HOST" "$port"
+      elif [[ "$client" == android_jvm ]]; then
+        "$JAVA_BIN" -cp "$ANDROID_JVM_CP" AndroidClient "$HOST" "$port"
       elif [[ "$client" == android ]]; then
         [[ "$port" =~ ^[0-9]{1,5}$ ]] || exit 2
         adb -s "$TARS_ANDROID_SERIAL" shell RPC_PUSH="$push" CLASSPATH="$ANDROID_REMOTE" app_process / AndroidClient "$target_host" "$port"
@@ -386,7 +397,7 @@ for ((ci=0; ci<M; ci++)); do
         run_script "$client_script" "$HOST" "$port"
       fi
     ) >"${client_log}" 2>&1 &&
-        grep -Fxq "$(echo "$client" | tr '[:lower:]' '[:upper:]')_CLIENT_OK ${target_host}:${port}" "$client_log" &&
+        grep -Fxq "$(echo "${client%_jvm}" | tr '[:lower:]' '[:upper:]')_CLIENT_OK ${target_host}:${port}" "$client_log" &&
         { (( ! push )) || grep -Fxq RPC_PUSH_OK "$client_log"; }; then
       t1="$(now_ms)"
       elapsed=$((t1 - t0))
@@ -412,6 +423,30 @@ for ((ci=0; ci<M; ci++)); do
     (IFS=$'\t'; echo "${row[*]}") >> "$LOG_DIR/matrix.tsv"
   done
 done
+
+if (( protocols )); then
+  if [[ -n ${TARS_LEGACY_PYTHON_BIN:-} || -n ${TARS_LEGACY_PYTHON_PATH:-} ]]; then
+    : "${TARS_LEGACY_PYTHON_BIN:?set Python 2.7 executable}" "${TARS_LEGACY_PYTHON_PATH:?set tup-python directory}"
+    "$TARSC_BIN" --compat=tars2python --legacy-sdk --dir="$RPC_WORK/legacy-py" \
+      "$SCRIPT_DIR/common.tars" "$SCRIPT_DIR/complex.tars"
+  fi
+  echo "=== Testing named protocols against $N servers ==="
+  for ((i=0; i<N; i++)); do
+    lang="${LANGS[$i]}"
+    port="${PORTS[$i]}"
+    (
+      "${TARSPYTHON_BIN:-python3}" "$SCRIPT_DIR/extended/protocols.py" "$lang" "$HOST" "$port" || exit 1
+      if [[ -n ${TARS_LEGACY_PYTHON_BIN:-} ]]; then
+        (cd "$RPC_WORK" && PYTHONPATH="$RPC_WORK/legacy-py:$TARS_LEGACY_PYTHON_PATH" \
+          "$TARS_LEGACY_PYTHON_BIN" -B "$SCRIPT_DIR/extended/legacy_python.py" "$HOST" "$port") || exit 1
+      fi
+      if [[ "$lang" == php && -n "${TARSPHP_LEGACY_DIR:-}" ]]; then
+        RPC_PUSH=0 TARSPHP_DIR="$TARSPHP_LEGACY_DIR" bash "$SCRIPT_DIR/extended/run.sh" php client "$HOST" "$port" || exit 1
+      fi
+      RPC_PUSH=0 bash "$SCRIPT_DIR/extended/run.sh" node tup "$HOST" "$port"
+    ) 2>&1 | tee "$LOG_DIR/protocols-$lang.log"
+  done
+fi
 
 push_status=0
 if (( push )); then

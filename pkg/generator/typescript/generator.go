@@ -44,7 +44,7 @@ func NewCodeGenerator() compiler.CodeGenerator {
 		LangDescription: "TypeScript 代码 (类型/客户端/服务端)",
 		LangFileExt:     ".ts",
 		GenerateFunc: func(req *compiler.GenerateRequest, ctx *compiler.GeneratorContext) error {
-			if req.Options["runtime"] == "tars" {
+			if req.Options["runtime"] == "tars" || req.BoolOption("web", false) {
 				copyReq := *req
 				copyReq.Options = make(map[string]string, len(req.Options)+1)
 				for key, value := range req.Options {

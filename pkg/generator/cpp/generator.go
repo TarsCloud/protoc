@@ -27,11 +27,13 @@ const tarsVersion = "3.0.22"
 
 // Generator generates C++ code compatible with TarsCpp.
 type Generator struct {
-	baseDir                           string
-	onlyStruct, noJSON, writeDefaults bool
-	header                            string
-	enums                             map[string]*ast.Enum
-	structs                           map[string]*ast.Struct
+	baseDir                                    string
+	sql, xml, master                           bool
+	xmlOps                                     []string
+	onlyStruct, noJSON, writeDefaults, noTrace bool
+	header                                     string
+	enums                                      map[string]*ast.Enum
+	structs                                    map[string]*ast.Struct
 }
 
 // NewGenerator creates a new C++ generator.
@@ -58,10 +60,21 @@ func NewCodeGenerator() compiler.CodeGenerator {
 			if !req.BoolOption("unjson", false) {
 				reserved = append(reserved, "writeToJson", "writeToJsonString", "readFromJson", "readFromJsonString")
 			}
+			if req.BoolOption("sql", false) {
+				reserved = append(reserved, "toSql", "fromSql")
+			}
+			if req.BoolOption("xml", false) {
+				reserved = append(reserved, "setXmlFormat", "writeToXml", "readFromXml", "writeToXmlString", "readFromXmlString", "_cdata_format")
+			}
 			if err := req.CheckFieldNames("C++", nil, reserved...); err != nil {
 				return err
 			}
 			g := NewGenerator("")
+			g.sql = req.BoolOption("sql", false)
+			g.xml = req.BoolOption("xml", false)
+			g.master = req.BoolOption("tarsMaster", false)
+			g.xmlOps = strings.FieldsFunc(req.Options["xml-ops"], func(r rune) bool { return r == ';' })
+			g.noTrace = req.BoolOption("without-trace", false)
 			g.onlyStruct = req.BoolOption("os", false)
 			g.noJSON = req.BoolOption("unjson", false)
 			g.writeDefaults = !req.BoolOption("check-default", true)
@@ -134,7 +147,13 @@ func (g *Generator) GenerateCode(doc *ast.Document, baseName string) string {
 	sb.WriteString("#include <string>\n")
 	sb.WriteString("#include <vector>\n")
 	sb.WriteString("#include \"tup/Tars.h\"\n")
-	if !g.noJSON {
+	if g.sql {
+		sb.WriteString("#include \"util/tc_mysql.h\"\n")
+	}
+	if g.xml {
+		sb.WriteString("#include \"tup/TarsXml.h\"\n")
+	}
+	if !g.noJSON || g.sql {
 		sb.WriteString("#include \"tup/TarsJson.h\"\n")
 	}
 	if hasInterfaces {
@@ -354,6 +373,9 @@ func (g *Generator) generateStruct(s *ast.Struct, nsName string) string {
 	// resetDefautlt method
 	sb.WriteString("        void resetDefautlt()\n")
 	sb.WriteString("        {\n")
+	if g.xml {
+		sb.WriteString("            _cdata_format = false;\n")
+	}
 	for _, f := range s.Fields {
 		if e, isE := g.isEnum(f.Type, nsName); isE {
 			defaultValue := ""
@@ -453,6 +475,12 @@ func (g *Generator) generateStruct(s *ast.Struct, nsName string) string {
 	}
 	sb.WriteString("        }\n")
 
+	if g.sql {
+		g.sqlMethods(&sb, s, nsName)
+	}
+	if g.xml {
+		g.xmlMethods(&sb, s, nsName)
+	}
 	if !g.noJSON {
 		// writeToJson method
 		sb.WriteString("        tars::JsonValueObjPtr writeToJson() const\n")
@@ -629,6 +657,9 @@ func (g *Generator) generateInterface(iface *ast.Interface, nsName string) strin
 	sb.WriteString("    public:\n")
 	sb.WriteString("        typedef map<string, string> TARS_CONTEXT;\n\n")
 
+	if g.master {
+		sb.WriteString(masterContext)
+	}
 	for _, op := range iface.Operations {
 		sb.WriteString(g.generateProxyMethod(op, nsName))
 		sb.WriteString("\n")
@@ -787,7 +818,8 @@ func (g *Generator) generateProxyMethod(op *ast.Operation, nsName string) string
 		g.emitCppWriteParam(&sb, "            ", p.Name, p.Type, i+1, nsName)
 	}
 	emitProxyStatus(&sb, op)
-	sb.WriteString(fmt.Sprintf("            shared_ptr<tars::ResponsePacket> rep = tars_invoke(tars::TARSNORMAL, %q, _os, context, _mStatus);\n", op.Name))
+	g.trace(&sb, op, nsName, "CS", "_os.getLength()", "proxy", "")
+	sb.WriteString(fmt.Sprintf("            shared_ptr<tars::ResponsePacket> rep = tars_invoke(tars::TARSNORMAL, %q, _os, %s, _mStatus);\n", op.Name, g.requestContext()))
 	sb.WriteString("            if (pResponseContext)\n")
 	sb.WriteString("            {\n")
 	sb.WriteString("                pResponseContext->swap(rep->context);\n")
@@ -813,9 +845,10 @@ func (g *Generator) generateProxyMethod(op *ast.Operation, nsName string) string
 				g.emitCppReadParam(&sb, "            ", p.Name, p.Type, i+1, true, nsName)
 			}
 		}
-		if hasRet {
-			sb.WriteString("            return _ret;\n")
-		}
+	}
+	g.trace(&sb, op, nsName, "CR", "rep->sBuffer.size()", "proxy", "")
+	if hasRet {
+		sb.WriteString("            return _ret;\n")
 	}
 
 	sb.WriteString("        }\n")
@@ -871,7 +904,8 @@ func (g *Generator) generateProxyAsyncMethod(op *ast.Operation, nsName, iface, k
 		g.emitCppWriteParam(&sb, "            ", p.Name, p.Type, i+1, nsName)
 	}
 	emitProxyStatus(&sb, op)
-	fmt.Fprintf(&sb, "            tars_invoke_async(%s, %q, _os, context, _mStatus, callback%s);\n", mode, op.Name, extra)
+	g.trace(&sb, op, nsName, "CS", "_os.getLength()", "proxy", "")
+	fmt.Fprintf(&sb, "            tars_invoke_async(%s, %q, _os, %s, _mStatus, callback%s);\n", mode, op.Name, g.requestContext(), extra)
 	if kind == "promise_async_" {
 		sb.WriteString("            return _promise.getFuture();\n")
 	}
@@ -885,13 +919,26 @@ func (g *Generator) generateServantMethod(op *ast.Operation, nsName string) stri
 		returnType = "void"
 	}
 
-	var params []string
+	var params, moved, args []string
+	hasMove := false
 	for _, p := range op.Params {
-		params = append(params, g.formatCppParamDecl(p, nsName))
+		decl := g.formatCppParamDecl(p, nsName)
+		params = append(params, decl)
+		if !p.IsOut && !g.isSimpleCppType(p.Type, nsName) {
+			hasMove = true
+			decl = g.toCppTypeWithNs(p.Type, nsName) + " &&" + p.Name
+		}
+		moved = append(moved, decl)
+		args = append(args, p.Name)
 	}
-	params = append(params, "tars::TarsCurrentPtr current")
-
-	return fmt.Sprintf("        virtual %s %s(%s) = 0;\n", returnType, op.Name, strings.Join(params, ", "))
+	current := "tars::TarsCurrentPtr current"
+	method := fmt.Sprintf("        virtual %s %s(%s) = 0;\n", returnType, op.Name, strings.Join(append(params, current), ", "))
+	if hasMove {
+		// Named rvalue references are lvalues here, so a const-only implementation
+		// still receives the call through the original virtual method.
+		method += fmt.Sprintf("        virtual %s %s(%s) { return this->%s(%s); }\n", returnType, op.Name, strings.Join(append(moved, current), ", "), op.Name, strings.Join(append(args, "current"), ", "))
+	}
+	return method
 }
 
 func (g *Generator) generateServantDispatchCase(op *ast.Operation, nsName string) string {
@@ -929,6 +976,24 @@ func (g *Generator) generateServantDispatchCase(op *ast.Operation, nsName string
 			}
 		}
 		sb.WriteString("                }\n")
+		if !g.noJSON {
+			sb.WriteString(`                else if (_current->getRequestVersion() == tars::JSONVERSION) {
+                    auto _json = tars::JsonValueObjPtr::dynamicCast(tars::TC_Json::getValue(_current->getRequestBuffer()));
+                    if (!_json) throw tars::TC_Json_Exception("expected JSON request object");
+`)
+			for _, p := range op.Params {
+				name := p.Name
+				if _, ok := g.isEnum(p.Type, nsName); ok {
+					fmt.Fprintf(&sb, "                    { tars::Int32 _value = (tars::Int32)%s; tars::JsonInput::readJson(_value, _json->value[%q], %t); %s = (%s)_value; }\n", name, name, !p.IsOut, name, g.toCppTypeWithNs(p.Type, nsName))
+				} else {
+					fmt.Fprintf(&sb, "                    tars::JsonInput::readJson(%s, _json->value[%q], %t);\n", name, name, !p.IsOut)
+				}
+			}
+			sb.WriteString("                }\n")
+		}
+		if g.xmlOperation(op.Name) {
+			g.xmlRequest(&sb, op, nsName)
+		}
 		sb.WriteString("                else\n")
 		sb.WriteString("                {\n")
 		for i, p := range op.Params {
@@ -937,10 +1002,15 @@ func (g *Generator) generateServantDispatchCase(op *ast.Operation, nsName string
 		sb.WriteString("                }\n")
 	}
 
+	g.trace(&sb, op, nsName, "SR", "_current->getRequestBuffer().size()", "servant", "")
 	// Call servant method
 	var callArgs []string
 	for _, p := range op.Params {
-		callArgs = append(callArgs, p.Name)
+		arg := p.Name
+		if !p.IsOut && !g.isSimpleCppType(p.Type, nsName) {
+			arg = "std::move(" + arg + ")"
+		}
+		callArgs = append(callArgs, arg)
 	}
 	callArgs = append(callArgs, "_current")
 
@@ -961,13 +1031,34 @@ func (g *Generator) generateServantDispatchCase(op *ast.Operation, nsName string
 	g.responseValues(&sb, op, nsName, "                        ", "tup")
 	sb.WriteString("                        _tarsAttr_.encode(_sResponseBuffer);\n")
 	sb.WriteString("                    }\n")
+	if !g.noJSON {
+		sb.WriteString(`                    else if (_current->getRequestVersion() == tars::JSONVERSION) {
+                        tars::JsonValueObjPtr _obj = new tars::JsonValueObj();
+`)
+		g.responseValues(&sb, op, nsName, "                        ", "json")
+		sb.WriteString("                        tars::TC_Json::writeValue(_obj, _sResponseBuffer);\n                    }\n")
+	}
+	if g.xmlOperation(op.Name) {
+		g.xmlResponse(&sb, op, nsName)
+	}
 	sb.WriteString("                    else\n")
 	sb.WriteString("                    {\n")
 	sb.WriteString("                        tars::TarsOutputStream<tars::BufferWriterVector> _os;\n")
 	g.responseValues(&sb, op, nsName, "                        ", "binary")
 	sb.WriteString("                        _os.swap(_sResponseBuffer);\n")
 	sb.WriteString("                    }\n")
+	g.trace(&sb, op, nsName, "SS", "_sResponseBuffer.size()", "servant", "")
 	sb.WriteString("                }\n")
+	if !g.noTrace {
+		sb.WriteString(`#ifdef TRACE_ANNOTATION_CS
+                else {
+                    auto *_thread = tars::ServantProxyThreadData::getData();
+                    if (_thread && _thread->_traceCall)
+                        _current->setTrace(true, _thread->getTraceKey(tars::ServantProxyThreadData::TraceContext::EST_SS));
+                }
+#endif
+`)
+	}
 	sb.WriteString("                return tars::TARSSERVERSUCCESS;\n")
 
 	return sb.String()

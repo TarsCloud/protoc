@@ -98,6 +98,7 @@ func (g *Generator) callbackCase(b *strings.Builder, op *ast.Operation, ns strin
                 }
 `, op.Name)
 	}
+	g.trace(b, op, ns, "CR", "_rsp.sBuffer.size()", "callback", prefix)
 	if promise {
 		b.WriteString("                _result->_mRspContext = _rsp.context;\n")
 	} else {
@@ -244,8 +245,14 @@ func (g *Generator) asyncResponses(b *strings.Builder, op *ast.Operation, ns str
                 _tarsAttr_.setVersion(_current->getRequestVersion());
 `, op.Name, params)
 	g.responseValues(b, op, ns, "                ", "tup")
-	b.WriteString(`                _current->sendResponse(tars::TARSSERVERSUCCESS, _tarsAttr_);
-`)
+	if !g.noTrace && !g.noJSON {
+		b.WriteString("                std::vector<char> _traceBuffer;\n                _tarsAttr_.encode(_traceBuffer);\n")
+		g.trace(b, op, ns, "SS", "_traceBuffer.size()", "deferred", "")
+		b.WriteString("                _current->sendResponse(tars::TARSSERVERSUCCESS, _traceBuffer);\n")
+	} else {
+		g.trace(b, op, ns, "SS", "0", "deferred", "")
+		b.WriteString("                _current->sendResponse(tars::TARSSERVERSUCCESS, _tarsAttr_);\n")
+	}
 	if !g.noJSON {
 		b.WriteString(`            } else if (_current->getRequestVersion() == tars::JSONVERSION) {
                 tars::JsonValueObjPtr _obj = new tars::JsonValueObj();
@@ -253,13 +260,16 @@ func (g *Generator) asyncResponses(b *strings.Builder, op *ast.Operation, ns str
 		g.responseValues(b, op, ns, "                ", "json")
 		b.WriteString(`                std::vector<char> _buf;
                 tars::TC_Json::writeValue(_obj, _buf);
-                _current->sendResponse(tars::TARSSERVERSUCCESS, _buf);
+`)
+		g.trace(b, op, ns, "SS", "_buf.size()", "deferred", "")
+		b.WriteString(`                _current->sendResponse(tars::TARSSERVERSUCCESS, _buf);
 `)
 	}
 	b.WriteString(`            } else {
                 tars::TarsOutputStream<tars::BufferWriterVector> _os;
 `)
 	g.responseValues(b, op, ns, "                ", "binary")
+	g.trace(b, op, ns, "SS", "_os.getLength()", "deferred", "")
 	b.WriteString(`                _current->sendResponse(tars::TARSSERVERSUCCESS, _os);
             }
         }

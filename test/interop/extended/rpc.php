@@ -147,7 +147,7 @@ function client($host, $port) {
     $p->fVal = $p->dVal = 0.0;
     $p->strVal = '';
     foreach ([[true, -42, 2.5, 'default-leaf', 2], [false, 0, 0.0, '', 0],
-              [false, 999, -7.25, 'custom-opt', 11]] as $values) {
+              [false, -99, 0.0, '-99', 0], [false, 999, -7.25, 'custom-opt', 11]] as $values) {
         if (!$values[0]) {
             [$p->optBool, $p->optNegInt, $p->optFloat, $p->optStr, $p->optStatus] = $values;
         }
@@ -302,6 +302,17 @@ function server($host, $port) {
             check($req['sServantName'], OBJ);
             $name = $req['sFuncName'];
             $oneway = ($req['cPacketType'] ?? 0) === 1;
+            if ($req['iVersion'] === 2) {
+                $request = new \Tars\core\Request();
+                $request->reqBuf = $header.$body;
+                $request->paramInfos = $metadata;
+                $response = new class extends \Tars\core\Response {
+                    public function send($data) { $this->rspBuf = $data; }
+                };
+                check($protocol->route($request, $response), null);
+                if (!$oneway) check(fwrite($peer, $response->rspBuf), strlen($response->rspBuf));
+                continue;
+            }
             if ($name === 'tars_ping') {
                 if ($oneway) continue;
                 $reply = $protocol->packRsp(['return'=>['type'=>'void'], 'inParams'=>[], 'outParams'=>[]], $req, [], null);

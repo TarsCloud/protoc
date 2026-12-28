@@ -11,6 +11,7 @@ on:
         type: boolean
         default: false
   push:
+    branches: [master, main]
     tags: ['v*']
   pull_request:
     paths:

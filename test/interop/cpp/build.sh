@@ -34,6 +34,8 @@ COMMON_FLAGS=(
     "${TARS_INCLUDES[@]}"
     -I"${GEN_DIR}"
 )
+# Match the ABI of a shared SDK build used by both C++ and TarsPython.
+if [[ ${TARS_STD_SHARED_PTR:-OFF} == ON ]]; then COMMON_FLAGS+=(-DTARS_STD_SHARED_PTR); fi
 if [[ ${RPC_PUSH:-0} == 1 ]]; then COMMON_FLAGS+=(-DINTEROP_PUSH); fi
 COMMON_LIBS=(
     -L"${TARS_LIBDIR}"

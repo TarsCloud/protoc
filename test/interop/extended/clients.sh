@@ -4,6 +4,19 @@ build_kotlin() {
     local -a entries
     mkdir -p "$dest"
     (cd "$SCRIPT_DIR" && "$TARSC_BIN" --kotlin_out="$dest/gen" common.tars complex.tars)
+    # TarsJava's Gradle wrapper ships a compiler and matching stdlib.
+    # Use SDK and Netty jars at compile time to avoid a second Kotlin stdlib.
+    if [[ -n ${INTEROP_GRADLE_HOME:-} ]]; then
+        local lib="${TARSJAVA_DIR:-$WORKSPACE/java}/examples/tars-native-server/build/install/tars-native-server/lib"
+        for jar in "$lib"/tars-*.jar "$lib"/netty-*.jar "$INTEROP_GRADLE_HOME"/lib/kotlin-stdlib-*.jar; do
+            [[ -f "$jar" ]] || { echo "Missing $jar" >&2; return 1; }
+            cp="${cp:+$cp:}$jar"
+        done
+        "${KOTLIN_JAVA:-$JAVA_BIN}" -cp "$INTEROP_GRADLE_HOME/lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+            -no-stdlib -no-reflect -jvm-target 21 -classpath "$cp" -d "$dest/classes" "$dest/gen" \
+            "$SCRIPT_DIR/extended/KotlinClient.kt" "$SCRIPT_DIR/extended/KotlinServer.kt"
+        return
+    fi
     # kotlinc does not expand JVM classpath wildcards.
     IFS=: read -r -a entries <<< "$TARSJAVA_CP"
     for entry in "${entries[@]}"; do

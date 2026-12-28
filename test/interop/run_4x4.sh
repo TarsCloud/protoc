@@ -291,6 +291,12 @@ fi
 for ((i=0; i<N; i++)); do
   lang="${LANGS[$i]}"
   port="${PORTS[$i]}"
+  for ((j=0; j<i; j++)); do
+    if [[ "$port" == "${PORTS[$j]}" ]]; then
+      echo "[ERROR] ${LANGS[$j]} and $lang share port $port" >&2
+      exit 1
+    fi
+  done
   if port_open "${HOST}" "${port}"; then
     echo "[ERROR] Port ${HOST}:${port} (assigned to ${lang}) is already in use. Stop existing process and retry." >&2
     exit 1
@@ -445,6 +451,8 @@ if (( protocols )); then
       fi
       RPC_PUSH=0 bash "$SCRIPT_DIR/extended/run.sh" node tup "$HOST" "$port"
     ) 2>&1 | tee "$LOG_DIR/protocols-$lang.log"
+    grep -Fxq "$lang TUP v2/v3 and JSON v5 passed" "$LOG_DIR/protocols-$lang.log"
+    grep -Fxq "NODE_CLIENT_OK $HOST:$port" "$LOG_DIR/protocols-$lang.log"
   done
 fi
 

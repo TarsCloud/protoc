@@ -119,4 +119,10 @@ export TARS_ANDROID_SERIAL=emulator-5554
 
 ## 查看结果
 
-每次运行重写 `test/interop/.logs/matrix.tsv`。扩展报告列出客户端、服务端、结果、耗时和 profile。每个方向必须同时满足进程退出码为零和目标地址对应的成功标记。单个方向的日志例如 `client-java-to-php.log`，服务端日志例如 `php-server.log`，编译器版本与 SHA-256 见 `compiler.log`。当前兼容性 CI 继续使用默认 4×4 命令。
+每次运行重写 `test/interop/.logs/matrix.tsv`。扩展报告列出客户端、服务端、结果、耗时和 profile。每个方向必须同时满足进程退出码为零和目标地址对应的成功标记。单个方向的日志例如 `client-java-to-php.log`，服务端日志例如 `php-server.log`，编译器版本与 SHA-256 见 `compiler.log`。protoc 的编译器兼容性 CI 使用默认 4×4 命令。Tars 根仓库的 Cross-language RPC 工作流使用锁定的 SDK 提交执行完整矩阵。
+
+## Tars 根仓库的完整矩阵
+
+在 Tars 根仓库按 `.github/workflows/rpc-interop.yml` 构建依赖后，执行 `bash scripts/test-rpc-interop.sh`。该脚本组合使用 `--protocols --push --behavior --kotlin --android-jvm`，核对 90 个调用方向、推送和 54 项行为结果。Android 在宿主 JVM 上只作为客户端，PHP 使用 CLI 监听器。
+
+如果 C++ 和 Python 共用开启标准智能指针的 SDK，设置 `TARSCPP_INSTALL` 及 `TARS_STD_SHARED_PTR=ON`，确保 C++ 测试程序与库使用相同的 ABI。设置 `INTEROP_GRADLE_HOME` 为 TarsJava Wrapper 下载的 Gradle 目录可复用其中的 Kotlin 编译器，运行时使用 Java 示例安装目录的依赖。推荐 JDK 21，可用 `KOTLIN_JAVA` 单独指定编译器的 Java 可执行文件。

@@ -6,7 +6,7 @@
 
 ## P13 一键安装
 
-在带有 `tarsc.lock` 和 `scripts/` 的语言项目中执行 `sh scripts/install-tarsc.sh`，Windows PowerShell 执行 `.\scripts\install-tarsc.ps1`。离线安装时追加 `--assets 目录` 或 `-Assets 目录`。构建只查找本机 PATH 和共享缓存，不下载。当前开发版需同批 ZIP 或已配置的 TARSC_MIRROR。下文 P8、P9 的随包 SDK 描述适用于历史发行包。
+在带有 `tarsc.lock` 和 `scripts/` 的语言项目中执行 `sh scripts/install-tarsc.sh`，Windows PowerShell 执行 `.\scripts\install-tarsc.ps1`。离线安装时追加 `--assets 目录` 或 `-Assets 目录`。构建入口使用 `--ensure`（PowerShell 用 `-Ensure`），优先校验本机工具和共享缓存，缺少匹配版本时自动安装。环境变量 `TARSC_AUTO_INSTALL=0` 将此模式限制为只查找，`TARSC_OFFLINE=1` 禁止下载。`--resolve`（`-Resolve`）始终只查找。显式安装不受自动安装开关影响。当前开发版需同批 ZIP 或已配置的 TARSC_MIRROR。下文 P8、P9 的随包 SDK 描述适用于历史发行包。
 
 ## 直接安装预编译程序
 

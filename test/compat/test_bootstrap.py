@@ -48,6 +48,7 @@ with TemporaryDirectory(prefix="tarsc test ") as tmp:
     else:
         command = ["sh", scripts / "install-tarsc.sh"]
         resolve, assets = "--resolve", "--assets"
+    ensure = "-Ensure" if windows else "--ensure"
     env["TARSC_CACHE_DIR"] = str(root / "cache")
     env["NO_PROXY"] = "127.0.0.1"
     env["no_proxy"] = "127.0.0.1"
@@ -62,11 +63,13 @@ with TemporaryDirectory(prefix="tarsc test ") as tmp:
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         run(resolve, error="install-tarsc")
-        run(TARSC_OFFLINE="1", error="Offline")
+        run(ensure, TARSC_AUTO_INSTALL="0", error="install-tarsc")
+        run(ensure, TARSC_OFFLINE="1", error="Offline")
+        run(ensure, TARSC_EXECUTABLE=str(lock), error="SHA256")
         assert downloads == [] and not (root / "cache").exists()
-        tool = run()
+        tool = run(ensure)
         assert tool.is_file() and root in tool.parents
-        assert run(resolve) == run() == tool
+        assert run(resolve) == run() == run(ensure, TARSC_AUTO_INSTALL="0") == tool
         assert len(downloads) == 1, downloads
         assert run(resolve, TARSC_EXECUTABLE=str(tool)) == tool
         run(resolve, TARSC_EXECUTABLE=str(lock), error="SHA256")
@@ -82,10 +85,10 @@ with TemporaryDirectory(prefix="tarsc test ") as tmp:
         run(resolve, TARSC_EXECUTABLE=str(tool), TARSC_BIN=str(bad), error="Conflicting")
         # Corrupt an archive for a new install. The previous cache must be intact.
         (version / Path(downloads[0]).name).write_bytes(b"corrupt")
-        run(TARSC_CACHE_DIR=str(root / "fresh"), error="SHA256")
+        run(ensure, TARSC_CACHE_DIR=str(root / "fresh"), error="SHA256")
         assert run(resolve, TARSC_OFFLINE="1") == tool
         with ThreadPoolExecutor(2) as pool:
-            paths = list(pool.map(lambda _: run(assets, str(dist), TARSC_OFFLINE="1",
+            paths = list(pool.map(lambda _: run(assets, str(dist), TARSC_OFFLINE="1", TARSC_AUTO_INSTALL="0",
                                                TARSC_CACHE_DIR=str(root / "fresh")), range(2)))
         assert paths[0] == paths[1] and paths[0].read_bytes() == tool.read_bytes()
         assert len(downloads) == 2

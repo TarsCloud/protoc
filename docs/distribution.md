@@ -6,7 +6,7 @@ Development preview. Use the host OS and architecture even when cross-compiling 
 
 ## P13 project installation
 
-In a language checkout with `tarsc.lock` and `scripts/`, run `sh scripts/install-tarsc.sh` or `.\scripts\install-tarsc.ps1` in Windows PowerShell. For offline use, append `--assets DIRECTORY` or `-Assets DIRECTORY`. Builds only search local tools and the shared cache. Unpublished development builds need matching ZIPs or a configured TARSC_MIRROR. The bundled SDK instructions in P8 and P9 apply to historical releases.
+In a language checkout with `tarsc.lock` and `scripts/`, run `sh scripts/install-tarsc.sh` or `.\scripts\install-tarsc.ps1` in Windows PowerShell. For offline use, append `--assets DIRECTORY` or `-Assets DIRECTORY`. Builds use `--ensure` (PowerShell `-Ensure`) to verify local tools and the shared cache, installing a matching tool if missing. Set `TARSC_AUTO_INSTALL=0` for local lookup only or `TARSC_OFFLINE=1` to prevent downloads. `--resolve` (`-Resolve`) always stays read-only. Explicit installation ignores the automatic installation switch. Unpublished development builds need matching ZIPs or a configured TARSC_MIRROR. The bundled SDK instructions in P8 and P9 apply to historical releases.
 
 ## Install a prebuilt binary
 

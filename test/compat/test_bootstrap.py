@@ -22,6 +22,8 @@ def run(*args, error=None, **extra):
                             capture_output=True, text=True, timeout=90)
     if error is not None:
         assert result.returncode and error in result.stderr, result
+        assert not result.stdout.strip(), result
+        return result.stderr
     else:
         assert result.returncode == 0, result
         return Path(result.stdout.strip()).resolve()
@@ -67,7 +69,13 @@ with TemporaryDirectory(prefix="tarsc test ") as tmp:
         run(ensure, TARSC_OFFLINE="1", error="Offline")
         run(ensure, TARSC_EXECUTABLE=str(lock), error="SHA256")
         assert downloads == [] and not (root / "cache").exists()
-        tool = run(ensure)
+        # Missing optional assets allow online fallback, but not in offline mode.
+        local = root / "local packages"
+        local.mkdir()
+        report = run(ensure, TARSC_OFFLINE="1", TARSC_ASSETS_DIR=str(local), error="Offline")
+        assert "TARSC_ASSETS_DIR" in report and "TARSC_MIRROR" in report and assets in report
+        assert not downloads
+        tool = run(ensure, TARSC_ASSETS_DIR=str(local))
         assert tool.is_file() and root in tool.parents
         assert run(resolve) == run() == run(ensure, TARSC_AUTO_INSTALL="0") == tool
         assert len(downloads) == 1, downloads
@@ -83,6 +91,26 @@ with TemporaryDirectory(prefix="tarsc test ") as tmp:
         assert run(resolve, PATH=str(stale) + os.pathsep + env["PATH"]) == tool
         run(resolve, TARSC_EXECUTABLE=str(bad), error="SHA256")
         run(resolve, TARSC_EXECUTABLE=str(tool), TARSC_BIN=str(bad), error="Conflicting")
+        name = Path(downloads[0]).name
+        cnb_name = name.replace("tarsc-v", "tarsc-", 1)
+        cache = str(root / "local cache")
+        local_env = dict(TARSC_ASSETS_DIR=str(local), TARSC_CACHE_DIR=cache)
+        shutil.copyfile(dist / name, local / cnb_name)
+        run(resolve, error="Missing tarsc", **local_env)
+        run(ensure, TARSC_AUTO_INSTALL="0", error="Missing tarsc", **local_env)
+        (local / name).write_bytes(b"wrong local package")
+        report = run(ensure, error="SHA256", **local_env)
+        assert name in report and not Path(cache).exists()
+        # An explicit directory wins over both environment filenames.
+        explicit = run(assets, str(dist), TARSC_OFFLINE="1", **local_env)
+        assert explicit.read_bytes() == tool.read_bytes()
+        (local / name).unlink()
+        local_env["TARSC_CACHE_DIR"] = str(root / "cnb cache")
+        assert run(ensure, TARSC_OFFLINE="1", **local_env).read_bytes() == tool.read_bytes()
+        shutil.copyfile(dist / name, local / name)
+        local_env["TARSC_CACHE_DIR"] = str(root / "locked cache")
+        assert run(ensure, **local_env).read_bytes() == tool.read_bytes()
+        assert len(downloads) == 1
         # Corrupt an archive for a new install. The previous cache must be intact.
         (version / Path(downloads[0]).name).write_bytes(b"corrupt")
         run(ensure, TARSC_CACHE_DIR=str(root / "fresh"), error="SHA256")
@@ -92,7 +120,13 @@ with TemporaryDirectory(prefix="tarsc test ") as tmp:
                                                TARSC_CACHE_DIR=str(root / "fresh")), range(2)))
         assert paths[0] == paths[1] and paths[0].read_bytes() == tool.read_bytes()
         assert len(downloads) == 2
-        print("Bootstrap download, offline reuse, integrity and concurrent installation passed")
+        report = run(ensure, TARSC_MIRROR=env["TARSC_MIRROR"] + "/missing",
+                     TARSC_CACHE_DIR=str(root / "failed"), error="Download failed")
+        for value in (name, spec["version"], "Reason:", "TARSC_ASSETS_DIR", "TARSC_MIRROR", assets):
+            assert value in report, report
+        if "-dev" not in spec["version"]:
+            assert "https://maven.cnb.cool/" in report and cnb_name in report
+        print("Bootstrap download, local assets, diagnostics, integrity and concurrent installation passed")
     finally:
         server.shutdown()
         server.server_close()

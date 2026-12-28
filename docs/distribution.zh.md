@@ -8,6 +8,10 @@
 
 在带有 `tarsc.lock` 和 `scripts/` 的语言项目中执行 `sh scripts/install-tarsc.sh`，Windows PowerShell 执行 `.\scripts\install-tarsc.ps1`。离线安装时追加 `--assets 目录` 或 `-Assets 目录`。构建入口使用 `--ensure`（PowerShell 用 `-Ensure`），优先校验本机工具和共享缓存，缺少匹配版本时自动安装。环境变量 `TARSC_AUTO_INSTALL=0` 将此模式限制为只查找，`TARSC_OFFLINE=1` 禁止下载。`--resolve`（`-Resolve`）始终只查找。显式安装不受自动安装开关影响。当前开发版需同批 ZIP 或已配置的 TARSC_MIRROR。下文 P8、P9 的随包 SDK 描述适用于历史发行包。
 
+将环境变量 `TARSC_ASSETS_DIR` 设为宿主机 ZIP 所在目录的绝对路径。CNB 原文件名和锁文件中的名称均可使用。缺包时默认尝试下载，设置 `TARSC_OFFLINE=1` 可禁止联网。校验失败会停止安装。
+
+显式指定的 `--assets` 或 `-Assets` 优先于环境变量，缺包时直接报错。两个文件同时存在时优先使用锁文件名。
+
 ## 直接安装预编译程序
 
 从可信渠道取得构建主机对应的 ZIP，先核对压缩包摘要，再解压并进入该目录。安装、卸载、解析锁文件和组装 SDK 都由同一个 Go 可执行文件完成。只安装当前程序时无需锁文件、网络、Go 或 Python。

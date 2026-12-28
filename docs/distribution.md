@@ -8,6 +8,10 @@ Development preview. Use the host OS and architecture even when cross-compiling 
 
 In a language checkout with `tarsc.lock` and `scripts/`, run `sh scripts/install-tarsc.sh` or `.\scripts\install-tarsc.ps1` in Windows PowerShell. For offline use, append `--assets DIRECTORY` or `-Assets DIRECTORY`. Builds use `--ensure` (PowerShell `-Ensure`) to verify local tools and the shared cache, installing a matching tool if missing. Set `TARSC_AUTO_INSTALL=0` for local lookup only or `TARSC_OFFLINE=1` to prevent downloads. `--resolve` (`-Resolve`) always stays read-only. Explicit installation ignores the automatic installation switch. Unpublished development builds need matching ZIPs or a configured TARSC_MIRROR. The bundled SDK instructions in P8 and P9 apply to historical releases.
 
+Set `TARSC_ASSETS_DIR` to the absolute directory containing the host ZIP. Both the CNB and lockfile names work. If the ZIP is missing, the installer can download it unless `TARSC_OFFLINE=1`. A checksum failure stops installation.
+
+Explicit `--assets` or `-Assets` takes precedence over the environment and fails if the file is missing. The lockfile name takes priority when both names exist.
+
 ## Install a prebuilt binary
 
 Verify the host ZIP from a trusted channel before extracting it. Run the commands from the extracted directory. The Go executable handles installation, removal, lock resolution and SDK assembly. Installing this binary needs no lock, network, Go or Python.

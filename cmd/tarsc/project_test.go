@@ -43,7 +43,7 @@ func projectRun(t *testing.T, wantError string, args ...string) {
 	}
 }
 
-func TestHeaderOwnership(t *testing.T) {
+func TestHeaderReplacement(t *testing.T) {
 	src := projectFile(t, t.TempDir(), "App.tars", "module App { struct Job {0 require int id;};};")
 	for _, pair := range [][2]string{{"cpp", "c"}, {"c", "cpp"}} {
 		out := t.TempDir()
@@ -51,14 +51,17 @@ func TestHeaderOwnership(t *testing.T) {
 		projectRun(t, "", arg(0), src)
 		header := filepath.Join(out, "App.h")
 		before := projectRead(t, header)
-		projectRun(t, "conflicting outputs", arg(1), src)
-		if before != projectRead(t, header) {
-			t.Fatal("overwrote earlier header")
+		projectRun(t, "", arg(1), src)
+		after := projectRead(t, header)
+		if after == before || !strings.HasSuffix(strings.SplitN(after, "\n", 2)[0], " "+pair[1]) {
+			t.Fatal("header did not switch generators")
 		}
-		// A pre-language-tag marker may be upgraded only by the matching generator.
 		legacy := strings.Replace(before, " "+pair[0]+"\n", "\n", 1)
 		projectFile(t, out, "App.h", legacy)
-		projectRun(t, "conflicting outputs", arg(1), src)
+		projectRun(t, "", arg(1), src)
+		if projectRead(t, header) != after {
+			t.Fatal("legacy marker blocked replacement")
+		}
 		projectRun(t, "", arg(0), src)
 		if projectRead(t, header) != before {
 			t.Fatal("failed to upgrade the old marker")
@@ -84,18 +87,14 @@ func TestModuleConstants(t *testing.T) {
 				if !strings.Contains(before, "LIMIT") || !strings.Contains(before, "SIZE") {
 					t.Fatal(before)
 				}
-				run(out, "conflicting outputs", inputs[0])
-				if projectRead(t, path) != before {
-					t.Fatal("lost constants")
+				run(out, "", inputs[0])
+				if projectRead(t, path) == before {
+					t.Fatal("stale combined constants")
 				}
 				run(out, "", inputs[1], inputs[0])
-				out = t.TempDir()
-				run(out, "", inputs[0])
-				path = filepath.Join(out, file)
-				before = projectRead(t, path)
-				run(out, "conflicting outputs", inputs[1])
-				if projectRead(t, path) != before {
-					t.Fatal("lost earlier constant")
+				restored := projectRead(t, path)
+				if !strings.Contains(restored, "SIZE") || !strings.Contains(restored, "LIMIT") {
+					t.Fatal("failed to restore combined constants")
 				}
 			}
 		})

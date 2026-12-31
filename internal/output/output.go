@@ -16,10 +16,6 @@ import (
 
 // OpenDir creates the output directory without following repository symlinks.
 func OpenDir(name string) (*os.Root, error) {
-	return openDir(name, true)
-}
-
-func openDir(name string, create bool) (*os.Root, error) {
 	abs, err := filepath.Abs(name)
 	if err != nil {
 		return nil, err
@@ -39,18 +35,18 @@ func openDir(name string, create bool) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	return walk(root, abs[len(volume):], create)
+	return walk(root, abs[len(volume):])
 }
 
 // walk takes ownership of root. Check each component separately: os.Root
 // alone allows links inside the tree. Match the opened directory against the
 // original Lstat before performing any operation through it.
-func walk(root *os.Root, path string, create bool) (*os.Root, error) {
+func walk(root *os.Root, path string) (*os.Root, error) {
 	for _, name := range strings.Split(filepath.ToSlash(path), "/") {
 		if name == "" || name == "." {
 			continue
 		}
-		child, err := openChild(root, name, create)
+		child, err := openChild(root, name)
 		root.Close()
 		if err != nil {
 			return nil, err
@@ -60,9 +56,9 @@ func walk(root *os.Root, path string, create bool) (*os.Root, error) {
 	return root, nil
 }
 
-func openChild(parent *os.Root, name string, create bool) (*os.Root, error) {
+func openChild(parent *os.Root, name string) (*os.Root, error) {
 	info, err := parent.Lstat(name)
-	if create && errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		if err := parent.Mkdir(name, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
@@ -97,20 +93,6 @@ func checkFile(dir *os.Root, name string) error {
 	return err
 }
 
-// OpenExisting reads ownership markers without following links in the output tree.
-func OpenExisting(path string) (*os.File, error) {
-	dir, err := openDir(filepath.Dir(path), false)
-	if err != nil {
-		return nil, err
-	}
-	defer dir.Close()
-	name := filepath.Base(path)
-	if err := checkFile(dir, name); err != nil {
-		return nil, err
-	}
-	return dir.Open(name)
-}
-
 // WriteAt publishes one generated file beneath an already opened output root.
 func WriteAt(root *os.Root, rel string, data []byte) error {
 	if !filepath.IsLocal(rel) {
@@ -120,7 +102,7 @@ func WriteAt(root *os.Root, rel string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	dir, err := walk(start, filepath.Dir(rel), true)
+	dir, err := walk(start, filepath.Dir(rel))
 	if err != nil {
 		return err
 	}

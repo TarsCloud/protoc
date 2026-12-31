@@ -2,6 +2,10 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
+## 1.1.6 (2026-12-31)
+
+- Allow regeneration over files with different source IDs or generator tags. Conflicting outputs within one invocation still fail.
+
 ## 1.1.5 (2026-12-27)
 
 - Restore legacy generator options, SDK layouts and caller APIs, including TypeScript web models and Kotlin named arguments.

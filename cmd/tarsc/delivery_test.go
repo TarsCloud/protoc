@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestAndroidPublisherOwnership(t *testing.T) {
+func TestAndroidPublisherReplacement(t *testing.T) {
 	root := t.TempDir()
 	enterProject(t, root)
 	for _, item := range []struct{ path, declaration string }{
@@ -21,23 +21,23 @@ func TestAndroidPublisherOwnership(t *testing.T) {
 				out = "replay"
 			}
 			path := out + "/prx/Shop/" + item.path + ".java"
-			generate := func(owner, decl, want string) {
+			generate := func(owner, decl string) {
 				file := projectFile(t, root, owner+"/Types.tars", "module Shop { "+decl+" };")
 				arg := file
 				if descriptor {
 					projectRun(t, "", "-I", owner, "--descriptor_set_out="+owner+".json", file)
 					arg = "--descriptor_set_in=" + owner + ".json"
 				}
-				projectRun(t, want, "--android_out=client:"+out, arg)
+				projectRun(t, "", "--android_out=client:"+out, arg)
 			}
-			generate("one", item.declaration, "")
+			generate("one", item.declaration)
 			before := projectRead(t, path)
 			changed := strings.NewReplacer("int id", "string message", "= 1", "= 2").Replace(item.declaration)
-			generate("two", changed, "conflicting outputs")
-			if projectRead(t, path) != before {
-				t.Fatal("overwrote " + path)
+			generate("two", changed)
+			if projectRead(t, path) == before {
+				t.Fatal("publisher change did not update " + path)
 			}
-			generate("one", changed, "")
+			generate("one", changed)
 			if projectRead(t, path) == before {
 				t.Fatal("stale " + path)
 			}

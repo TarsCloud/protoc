@@ -112,12 +112,12 @@ func TestSwiftIncrementalOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := generate("Other.tars", `module App {struct Other {0 require int id;};};`); err == nil || !strings.Contains(err.Error(), "namespaced") {
-		t.Fatalf("expected source conflict, got %v", err)
+	if err := generate("Other.tars", `module App {struct Other {0 require int id;};};`); err != nil {
+		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(out, "App", "AppTypes.swift"))
-	if err != nil || !strings.Contains(string(data), "struct Job") {
-		t.Fatalf("lost existing models: %v", err)
+	if err != nil || !strings.Contains(string(data), "struct Other") || strings.Contains(string(data), "struct Job") {
+		t.Fatalf("expected replacement models: %v", err)
 	}
 }
 

@@ -7,9 +7,7 @@ import (
 	"testing"
 )
 
-// Each invocation creates a new context. An earlier artifact must survive a
-// different input with the same basename, including in a different directory.
-func TestIncrementalSourceOwnership(t *testing.T) {
+func TestIncrementalSourceReplacement(t *testing.T) {
 	root := t.TempDir()
 	input := func(dir, model string) string {
 		path := filepath.Join(root, dir, "Types.tars")
@@ -46,9 +44,8 @@ func TestIncrementalSourceOwnership(t *testing.T) {
 			if run(first) != 0 {
 				t.Fatal("initial generation failed")
 			}
-			before := read()
-			if run(other) == 0 || !bytes.Equal(read(), before) {
-				t.Fatal("cross-source overwrite")
+			if run(other) != 0 || !bytes.Contains(read(), []byte("Second")) {
+				t.Fatal("different source did not replace previous output")
 			}
 			input("a", "Updated")
 			if run(first) != 0 || !bytes.Contains(read(), []byte("Updated")) {

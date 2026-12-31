@@ -99,9 +99,9 @@ func TestDescriptorPublisherAcrossDirectories(t *testing.T) {
 		t.Run(lang, func(t *testing.T) {
 			projectRun(t, "", "--descriptor_set_in=v1.json", "--"+lang+"_out=sdk")
 			before := projectRead(t, "sdk/"+path)
-			projectRun(t, "conflicting outputs", "--descriptor_set_in=v2.json", "--"+lang+"_out=sdk")
-			if projectRead(t, "sdk/"+path) != before {
-				t.Fatal("overwritten by other publisher")
+			projectRun(t, "", "--descriptor_set_in=v2.json", "--"+lang+"_out=sdk")
+			if !strings.Contains(projectRead(t, "sdk/"+path), "Itemv2") {
+				t.Fatal("publisher change did not update output")
 			}
 			enterProject(t, "consumer")
 			projectRun(t, "", "--descriptor_set_in=../v1.json", "--"+lang+"_out=../sdk")

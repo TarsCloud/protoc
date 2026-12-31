@@ -14,7 +14,7 @@ on:
       - 'test/handbook/**'
       - '.github/workflows/handbook.yml'
   push:
-    tags: ['v*']
+    tags: ['v*', '!v-winget-review-*']
   schedule:
     - cron: '37 4 * * *'
   repository_dispatch:

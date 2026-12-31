@@ -52,3 +52,9 @@ To request notifications for a group of PRs, set the optional repository variabl
 The tracker checks Microsoft’s `license/cla` result on the current PR head. Only an explicit unsigned result prompts a signature. If the check passes but `Needs-CLA` remains, wait for a maintainer to remove the label. Inconclusive checks are retried. While waiting, the tracker updates existing bot Issues without opening new ones. Validation still requires moderator approval.
 
 After a merge, a Windows runner checks the exact version with `winget show`. A delay of 24 hours triggers an Issue. Verification closes the automated Issue and ends tracking. An unmerged closure stops polling until the PR is registered again. To register a missing or reopened PR, run `gh workflow run winget-review.yml --ref main -f pr=123456` with the Microsoft PR number. Omit the input to check all pending records immediately. The scheduled job needs no submission token.
+
+### Automatic executable review requests
+
+Starting with 1.1.6, the hourly tracker checks registered submissions from `ruanshudong/winget-pkgs`. An open PR with `Validation-Executable-Error` triggers `winget-admin.yml` at the pinned tag `v-winget-review-1`. The worker rechecks the PR and both native verification jobs before using the release environment's `WINGET_TOKEN` to request the same metadata review as in 1.1.2. It skips existing requests and metadata commands. A CLA label alone never triggers a comment.
+
+Tags matching `v-winget-review-*` are reserved for automation and excluded from release and handbook builds. To update the worker, select a fresh tag in both `WORKER_TAG` and the workflow guard, then push that tag without moving prior tags.

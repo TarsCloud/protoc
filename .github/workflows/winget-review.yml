@@ -39,6 +39,24 @@ jobs:
           if [[ -n "$PR_NUMBER" ]]; then args+=(--pr "$PR_NUMBER"); fi
           python3 scripts/release/winget_review.py poll "${args[@]}"
 
+  executable-review:
+    needs: review
+    if: "!cancelled() && github.repository == 'TarsCloud/protoc' && github.ref_name == github.event.repository.default_branch"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      deployments: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check for unhandled executable validation errors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/winget_admin.py dispatch
+
   watch:
     if: github.repository == 'TarsCloud/protoc' && github.ref_name == github.event.repository.default_branch && vars.WINGET_WATCH != ''
     runs-on: ubuntu-24.04

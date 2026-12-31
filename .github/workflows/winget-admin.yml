@@ -1,0 +1,27 @@
+name: Request WinGet executable review
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  deployments: read
+  actions: read
+
+concurrency:
+  group: tarsc-winget-admin
+  cancel-in-progress: false
+
+jobs:
+  request:
+    if: github.repository == 'TarsCloud/protoc' && github.ref == 'refs/tags/v-winget-review-1'
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Recheck registered submissions and request administrator review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: python3 scripts/release/winget_admin.py comment

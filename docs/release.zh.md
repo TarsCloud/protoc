@@ -91,3 +91,9 @@ gh workflow run winget-review.yml --ref main -f pr=123456
 ```
 
 本地测试运行 `python3 test/compat/test_winget_review.py`。测试模拟 GitHub 和 WinGet 调用，不需要凭据。
+
+### 自动请求可执行文件复核
+
+从 1.1.6 起，每小时检查已登记的 `ruanshudong/winget-pkgs` 提交。若开放的 PR 带有 `Validation-Executable-Error`，跟踪任务会调度固定标签 `v-winget-review-1` 的 `winget-admin.yml`。它在 `release` 环境内重新核对 PR 和两种架构的验证记录，通过 `WINGET_TOKEN` 在微软 PR 中请求管理员按 1.1.2 的方式复核。已有请求或检测参数指令时跳过。只有 CLA 提示时不会留言。
+
+`v-winget-review-*` 是自动化专用标签，排除在正式发布和手册构建之外。更新留言逻辑时应新建专用标签，同时更新脚本中的 `WORKER_TAG` 和工作流的标签条件。不要移动旧标签。

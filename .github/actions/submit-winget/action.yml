@@ -10,6 +10,12 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Fast-forward the WinGet fork
+      if: inputs.token != ''
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: python scripts/release/winget_sync.py
     - name: Submit manifests for community review
       id: submit
       shell: pwsh

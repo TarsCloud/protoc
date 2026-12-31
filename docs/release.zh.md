@@ -55,8 +55,10 @@ git push origin refs/tags/v2.0.0
 - 需要有仓库管理权限的 GitHub CLI、Go、OpenSSL、GnuPG、SSH。先准备公开的 `TarsCloud/homebrew-tap` 仓库及 main 分支。运行 `bash scripts/release/bootstrap.sh` 初始化签名与 Tap 密钥。已有环境无需再建。脚本拒绝直接轮换已有密钥。将 `~/.config/tarsc-release` 作为敏感备份妥善保管，切勿提交。切换维护机器时先恢复原备份。任何公钥轮换均需同步核对已发布客户端及安装脚本中的信任配置。
 - 仓库变量为 `TARSC_PUBLIC_KEY`、`APT_KEY_FINGERPRINT`。仅允许 `v*` 标签使用的 `release` 环境保管 `TARSC_SIGNING_SEED`、`APT_SIGNING_KEY` 和仅限 Tap 的 `TAP_DEPLOY_KEY`。
 - 对包含此流程的新正式标签，自动发布和手动重试 WinGet 都先运行[原生验证](../.github/workflows/verify-winget.yml)。Windows x64 和 ARM64 分别用同一份 `winget.zip` 验证清单、安装对应架构的软件包、刷新 PATH、核对程序 SHA-256、运行 `tarsc --version` 和 `tarsc --help`，最后卸载。两项全部成功且提交时清单摘要仍一致，才会向微软提交 PR。失败时保留公开 Release，其他渠道独立运行。旧标签沿用当时的工作流。
-- WinGet 需要可向 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) 提交 PR 的专用账号。按 [微软说明](https://github.com/microsoft/winget-create/blob/main/doc/token.md) 建立仅有 `public_repo` 权限的 classic PAT，在终端交互运行 `gh secret set WINGET_TOKEN --env release -R TarsCloud/protoc`。令牌缺失时保留清单并报告警告，不自动提交 PR。
+- WinGet 需要可向 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) 提交 PR 的专用账号。按 [微软说明](https://github.com/microsoft/winget-create/blob/main/doc/token.md) 建立具有 `public_repo` 权限的 classic PAT，在终端交互运行 `gh secret set WINGET_TOKEN --env release -R TarsCloud/protoc`。令牌缺失时保留清单并报告警告，不自动提交 PR。
 - Tap 更新后，CI 会在 Ubuntu 和 macOS 实际安装公开发布的最新版。可用 `gh workflow run verify-install.yml --ref main` 单独复测，不会重新发布。
+- 提交 WinGet PR 前会自动将 `ruanshudong/winget-pkgs` 的 `master` 快进到微软上游。若分支分叉或令牌权限不足，流程停止。上游包含工作流变更时，专用 classic PAT 还需 `workflow` 权限。先同步或修复权限，再重试 WinGet 渠道。
+
 - 只重试一个渠道时使用已发布的标签运行 `gh workflow run channels.yml --ref v2.0.0 -f channel=brew` 或将 `brew` 改成 `winget`。先检查微软仓库是否已有同版 PR。Tap 仅接受当前 Latest。不要重新打标签。
 - 未公开的失败草稿需要核查后手动处理。已公开版本有误时发布更高的补丁版本。手动运行兼容工作流并指定已有标签和 `draft_release=true` 只会创建未发布草稿，不能覆盖已有发行版。普通 PR 不读取发布密钥。
 

@@ -26,6 +26,8 @@ For new stable tags containing this workflow, both automatic submission and manu
 
 After the tap updates, CI installs the public packages on Ubuntu and macOS. Run `gh workflow run verify-install.yml --ref main` to repeat these checks without publishing.
 
+Before submitting WinGet manifests, CI fast-forwards `ruanshudong/winget-pkgs` on `master` to Microsoft upstream. Divergence or insufficient access stops submission. Upstream workflow changes require the additional `workflow` scope on the dedicated classic PAT. Resolve divergence or permissions before retrying the channel.
+
 To retry one channel, run `gh workflow run channels.yml --ref v2.0.0 -f channel=brew` or select `winget` after checking for an existing PR. Inspect failed drafts before retrying. Never move an existing tag. Publish fixes under a higher patch version.
 
 ## CNB Maven mirror

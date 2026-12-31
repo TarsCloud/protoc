@@ -10,6 +10,43 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/release"))
 import winget_review as tracker
+import winget_sync
+
+
+class ForkSyncTests(unittest.TestCase):
+    def test_workflow_scope(self):
+        for header, expected in [
+            ("X-OAuth-Scopes: public_repo, workflow", "has workflow"),
+            ("x-oauth-scopes: public_repo", "lacks workflow"),
+            ("", "did not report"),
+        ]:
+            with self.subTest(header=header), patch("subprocess.check_output", return_value=header), \
+                    patch("builtins.print") as message:
+                winget_sync.check_workflow_scope()
+                self.assertIn(expected, message.call_args.args[0])
+
+    def test_current(self):
+        with patch.object(winget_sync, "head", return_value="same"), patch("subprocess.run") as update:
+            winget_sync.sync()
+            update.assert_not_called()
+
+    def test_fast_forward_and_recheck(self):
+        with patch.object(winget_sync, "head", side_effect=["new", "old", "new", "new"]), \
+                patch("subprocess.run") as update, patch("time.sleep"):
+            winget_sync.sync()
+            update.assert_called_once()
+            args = update.call_args.args[0]
+            self.assertIn("repos/ruanshudong/winget-pkgs/git/refs/heads/master", args)
+            self.assertIn("sha=new", args)
+            self.assertIn("force=false", args)
+            self.assertTrue(update.call_args.kwargs["check"])
+
+    def test_rejected_update_stops_submission(self):
+        with patch.object(winget_sync, "head", side_effect=["new", "old"]), \
+                patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "gh")) as update:
+            with self.assertRaises(subprocess.CalledProcessError):
+                winget_sync.sync()
+            update.assert_called_once()
 
 
 class ReviewTests(unittest.TestCase):

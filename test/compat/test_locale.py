@@ -74,6 +74,9 @@ with tempfile.TemporaryDirectory(prefix="locale test ") as tmp:
             ("en", "zh", "Version:", "Usage:", "expected ';'"),
             ("zh", "en", "版本:", "用法:", "字段后缺少")]:
         flag = "--lang=" + lang
+        assert run(TARSC_LANG=lang) == run("--help", TARSC_LANG=lang)
+        run("--cpp_out=.", TARSC_LANG=lang, status=1)
+        run(flag, status=1)
         for name in ["tarsc", *ALIASES]:
             banner = run("--version", tool=name, TARSC_LANG=lang, LC_ALL=other)
             assert version + " " + SPEC["version"] in banner and "ruanshudong@qq.com" in banner, banner

@@ -54,5 +54,10 @@ $output
 if ($LASTEXITCODE -ne 0 -or ($output -join ' ') -notmatch ('(?<![0-9.])' + [regex]::Escape($version) + '(?![0-9.])')) { throw 'Wrong version' }
 tarsc --help
 if ($LASTEXITCODE -ne 0) { throw 'Help failed' }
+# Published versions through 1.1.6 required an input even on a bare invocation.
+if ([version]$version -gt [version]'1.1.6') {
+    & $exe
+    if ($LASTEXITCODE -ne 0) { throw 'Running tarsc without arguments failed' }
+}
 Invoke-WinGetChecked uninstall --manifest manifests --accept-source-agreements --disable-interactivity
 if (Test-Path $exe) { throw "WinGet left the command installed at $exe" }

@@ -13,6 +13,27 @@ import (
 	"github.com/TarsCloud/protoc/internal/i18n"
 )
 
+func TestBareInvocationShowsHelp(t *testing.T) {
+	cli := NewCLI()
+	var output bytes.Buffer
+	cli.SetStdout(&output)
+	cli.SetStderr(&output)
+	if code := cli.Run([]string{"--help"}); code != 0 || output.Len() == 0 {
+		t.Fatalf("--help returned %d with output %q", code, output.String())
+	}
+	help := output.String()
+	output.Reset()
+	if code := cli.Run(nil); code != 0 || output.String() != help {
+		t.Fatalf("bare invocation returned %d with output %q", code, output.String())
+	}
+	for _, arg := range []string{"--cpp_out=.", "--lang=en"} {
+		output.Reset()
+		if code := cli.Run([]string{arg}); code != 1 {
+			t.Errorf("%s without an input returned %d, want 1", arg, code)
+		}
+	}
+}
+
 func TestTarscCLIAllBuiltinLanguagesEndToEnd(t *testing.T) {
 	tmpDir := t.TempDir()
 	commonPath := filepath.Join(tmpDir, "common.tars")

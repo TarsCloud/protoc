@@ -159,6 +159,10 @@ type parsedCLIOptions struct {
 func (cli *CommandLineInterface) Run(args []string) int {
 	// Language and color overrides belong to this invocation only.
 	c := *cli
+	if len(args) == 0 {
+		c.printUsage()
+		return 0
+	}
 	lang, args, err := c.lang.Extract(args)
 	c.lang = lang
 	if err != nil {

@@ -103,5 +103,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, lang.Error(err))
 		os.Exit(1)
 	}
-	os.Exit(NewCLI().Run(append([]string{"--lang=" + string(lang)}, args...)))
+	// Preserve a bare invocation instead of turning it into a language-only command.
+	if len(os.Args) > 1 {
+		args = append([]string{"--lang=" + string(lang)}, args...)
+	}
+	os.Exit(NewCLI().Run(args))
 }

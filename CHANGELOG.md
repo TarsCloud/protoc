@@ -2,6 +2,10 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
+## Unreleased
+
+- Running `tarsc` without arguments displays help and exits with code 0. Compilation options without input still return an error.
+
 ## 1.1.6 (2026-12-31)
 
 - Allow regeneration over files with different source IDs or generator tags. Conflicting outputs within one invocation still fail.

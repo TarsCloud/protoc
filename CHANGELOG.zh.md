@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) · [兼容性说明](docs/release-notes.zh.md)
 
-## 未发布
+## 1.1.7 (2026-12-31)
 
 - 直接运行 `tarsc` 显示帮助并返回 0。指定编译选项却未提供输入文件时仍会报错。
 

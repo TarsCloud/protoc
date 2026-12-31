@@ -2,7 +2,7 @@
 
 [中文](CHANGELOG.zh.md) · [Compatibility notes](docs/release-notes.md)
 
-## Unreleased
+## 1.1.7 (2026-12-31)
 
 - Running `tarsc` without arguments displays help and exits with code 0. Compilation options without input still return an error.
 
